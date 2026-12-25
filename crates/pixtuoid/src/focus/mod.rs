@@ -160,8 +160,8 @@ pub(crate) fn focus_or_lead(office: &SceneState, id: AgentId) -> bool {
         if !seen.insert(slot.agent_id) {
             break;
         }
-        if resolve_pid(slot, &paths, &table).is_some() {
-            return focus_agent(slot, &paths, &table, activate_os);
+        if let Some(pid) = resolve_pid(slot, &paths, &table) {
+            return focus_pid(slot, pid, &table, activate_os);
         }
         next = slot.parent_id;
     }
@@ -181,14 +181,24 @@ pub(crate) fn focus_agent(
         tracing::debug!(agent = ?&*slot.label, "focus: no pid resolved");
         return false;
     };
+    focus_pid(slot, pid, table, activate)
+}
+
+/// [`focus_agent`] once `slot`'s `pid` is known: finding it can take a while.
+fn focus_pid(
+    slot: &AgentSlot,
+    pid: i32,
+    table: &impl ProcessTable,
+    activate: impl FnOnce(i32) -> bool,
+) -> bool {
     let mut app_pid = ancestor_walk(table, pid);
     // A terminal opened from an Orca pane inherits the pane's name, so another
     // app's window above the agent outranks it.
     if let Some(pane) = table.pane(pid)
-        && let Some(window) = orca::window_pid()
+        && let (Some(window), handle) = orca::locate(&pane)
         && app_pid.is_none_or(|app| app == window)
     {
-        if !orca::show(&pane) {
+        if !handle.is_some_and(|handle| orca::show(&handle)) {
             tracing::debug!(agent = ?&*slot.label, pane = ?pane, "focus: Orca showed no such pane");
             return false;
         }

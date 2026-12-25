@@ -48,21 +48,27 @@ impl Pane {
     }
 }
 
-/// The pid of Orca's window, `None` while it isn't running.
-pub(crate) fn window_pid() -> Option<i32> {
-    let status = orca(&["status"])?;
-    i32::try_from(status["result"]["app"]["pid"].as_i64()?).ok()
+/// The pid of Orca's window, `None` while it isn't running, and the handle it
+/// gives `pane` now. Asked at once: each is a run of the CLI.
+pub(crate) fn locate(pane: &Pane) -> (Option<i32>, Option<String>) {
+    std::thread::scope(|both| {
+        let list = both.spawn(|| orca(&["terminal", "list", "--limit", "1000"]));
+        let window = orca(&["status"])
+            .and_then(|status| status["result"]["app"]["pid"].as_i64())
+            .and_then(|pid| i32::try_from(pid).ok());
+        let handle = (list.join().ok().flatten()).and_then(|list| pane.handle(&list));
+        (window, handle)
+    })
 }
 
-/// Have Orca show `pane`; whether it says it did.
-pub(crate) fn show(pane: &Pane) -> bool {
-    let shown = || {
-        let list = orca(&["terminal", "list", "--limit", "1000"])?;
-        let handle = pane.handle(&list)?;
-        orca(&["terminal", "switch", "--terminal", &handle])
-    };
-    // `ok` alone is a request taken, which no window may have answered.
-    shown().is_some_and(|reply| reply["result"]["focus"]["navigated"] == true)
+/// Have Orca show the pane `handle` names; whether it says it did.
+pub(crate) fn show(handle: &str) -> bool {
+    // `ok` alone is a request taken, which no window may have answered. On a busy
+    // machine the window can miss Orca's own deadline, and make the next.
+    (0..2).any(|_| {
+        orca(&["terminal", "switch", "--terminal", handle])
+            .is_some_and(|reply| reply["result"]["focus"]["navigated"] == true)
+    })
 }
 
 /// What Orca's CLI answers `args`, as JSON; `None` where it can't run.
