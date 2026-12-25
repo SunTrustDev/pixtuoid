@@ -133,6 +133,27 @@ function zoomBy(step) {
   layOut();
 }
 
+let hush;
+/** Say `text` for a moment. */
+function say(text) {
+  status.textContent = text;
+  clearTimeout(hush);
+  hush = setTimeout(() => {
+    hush = undefined;
+    status.textContent = "";
+  }, 2500);
+}
+
+/** Ask the server for the terminal of the agent `id`. */
+async function openTerminal(id) {
+  try {
+    const reply = await fetch(`/focus/${id}`, { method: "POST", headers: { "X-Pixtuoid": "1" } });
+    if (!reply.ok) say("No terminal found for this agent");
+  } catch {
+    say("The office is offline");
+  }
+}
+
 function connect() {
   let events;
   let silence;
@@ -161,7 +182,7 @@ function connect() {
         status.textContent = `Reload the page: ${error.message}`;
         return;
       }
-      status.textContent = "";
+      if (!hush) status.textContent = "";
       office.set_offline(false);
       due = 0;
       const [waiting, running] = office.tally();
@@ -196,6 +217,8 @@ function listen() {
   });
   canvas.addEventListener("click", (event) => {
     const { x, y } = unitAt(event);
+    const agent = office.agent_at(x, y);
+    if (agent) openTerminal(agent);
     const url = office.click(x, y, Date.now());
     if (url) window.open(url, "_blank", "noopener");
     due = 0;

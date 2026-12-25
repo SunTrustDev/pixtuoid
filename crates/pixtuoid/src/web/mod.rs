@@ -168,12 +168,21 @@ struct Page {
     port: u16,
 }
 
-/// A request's method, path and `Host`.
+/// The header the page's own script sends with a request that acts. A form can't
+/// send one, and a script of another origin only once a preflight allows it
+/// (<https://fetch.spec.whatwg.org/#cors-preflight-fetch>), which none here does.
+const OURS: &str = "x-pixtuoid";
+
+/// Where the page asks for an agent's terminal, before the agent's id.
+const FOCUS: &str = "/focus/";
+
+/// A request's method, path and `Host`, and whether it carries [`OURS`].
 #[derive(Debug, PartialEq, Eq)]
 struct Request {
     method: String,
     path: String,
     host: String,
+    ours: bool,
 }
 
 impl Request {
@@ -182,17 +191,27 @@ impl Request {
         let mut lines = head.lines();
         let mut first = lines.next()?.split(' ');
         let (method, target) = (first.next()?, first.next()?);
-        let mut hosts = lines
-            .filter_map(|line| line.split_once(':'))
-            .filter(|(name, _)| name.eq_ignore_ascii_case("host"))
-            .map(|(_, value)| value.trim());
-        let host = hosts.next()?;
-        // Two would leave which one counts to the reader.
-        hosts.next().is_none().then(|| Self {
+        let (mut host, mut ours) = (None, false);
+        for (name, value) in lines.filter_map(|line| line.split_once(':')) {
+            if name.eq_ignore_ascii_case("host") {
+                // Two would leave which one counts to the reader.
+                if host.replace(value.trim().to_ascii_lowercase()).is_some() {
+                    return None;
+                }
+            }
+            ours |= name.eq_ignore_ascii_case(OURS);
+        }
+        Some(Self {
             method: method.to_owned(),
             path: target.split('?').next().unwrap_or(target).to_owned(),
-            host: host.to_ascii_lowercase(),
+            host: host?,
+            ours,
         })
+    }
+
+    /// The agent whose terminal it asks for.
+    fn focuses(&self) -> Option<u64> {
+        self.path.strip_prefix(FOCUS)?.parse().ok()
     }
 
     /// Whether it is addressed to this machine by a loopback name at `port`.
@@ -215,6 +234,15 @@ impl Page {
         if !request.is_local(self.port) {
             return reply(&mut stream, "403 Forbidden").await;
         }
+        if let Some(agent) = request.focuses() {
+            let status = match (request.method.as_str(), request.ours) {
+                ("POST", true) if self.focus(agent).await? => "204 No Content",
+                ("POST", true) => "404 Not Found",
+                ("POST", false) => "403 Forbidden",
+                _ => "405 Method Not Allowed",
+            };
+            return reply(&mut stream, status).await;
+        }
         if request.method != "GET" {
             return reply(&mut stream, "405 Method Not Allowed").await;
         }
@@ -235,6 +263,17 @@ impl Page {
             }
             None => reply(&mut stream, "404 Not Found").await,
         }
+    }
+
+    /// Bring the terminal of the agent with raw id `agent` forward; whether one
+    /// came.
+    async fn focus(&self, agent: u64) -> Result<bool> {
+        let scene = Arc::clone(&self.scene.borrow());
+        let focused = tokio::task::spawn_blocking(move || {
+            (scene.agents.keys().find(|id| id.raw() == agent))
+                .is_some_and(|&id| crate::focus::focus_or_lead(&scene, id))
+        });
+        Ok(focused.await?)
     }
 
     /// The office as an event on each change and each [`HEARTBEAT`], until the
@@ -329,5 +368,18 @@ mod tests {
         assert_eq!(Request::parse("GET / HTTP/1.1\r\n\r\n"), None);
         let two = "GET / HTTP/1.1\r\nHost: localhost:1\r\nHost: evil.example\r\n\r\n";
         assert_eq!(Request::parse(two), None);
+    }
+
+    #[test]
+    fn only_the_page_itself_asks_for_a_terminal() {
+        let ask = |headers: &str| {
+            let head = format!("POST /focus/42 HTTP/1.1\r\nHost: localhost:1\r\n{headers}\r\n");
+            Request::parse(&head).expect("a request")
+        };
+        assert_eq!(ask("").focuses(), Some(42));
+        assert!(!ask("Origin: http://evil.example\r\n").ours);
+        assert!(ask("X-Pixtuoid: 1\r\n").ours);
+        let not_an_id = Request::parse("POST /focus/x HTTP/1.1\r\nHost: h\r\n\r\n");
+        assert_eq!(not_an_id.expect("a request").focuses(), None);
     }
 }

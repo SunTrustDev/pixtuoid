@@ -201,7 +201,7 @@ impl LiveOffice {
         let now = pixtuoid_scene::anim::from_epoch_ms(now_ms);
         let hit = self.hit(x, y)?;
         let pets = self.session.showing_pets(&self.pets, now);
-        let act = !matches!(hit.action(pets.petting), None | Some(HitAction::Focus(_)));
+        let act = hit.action(pets.petting).is_some();
         let rows = pixtuoid_scene::tooltip::for_hit(hit, self.remote.scene(), now, pets)
             .map(|tip| rows(&tip.card(self.theme)))
             .unwrap_or_default();
@@ -214,8 +214,17 @@ impl LiveOffice {
         .ok()
     }
 
-    /// Do what a click at unit `(x, y)` does; the page to open, for one that
-    /// opens one.
+    /// The agent at unit `(x, y)`, whose terminal a click asks the server for:
+    /// its id in decimal, which a JS number would round.
+    pub fn agent_at(&self, x: u16, y: u16) -> Option<String> {
+        match self.hit(x, y)?.action(None)? {
+            HitAction::Focus(id) => Some(id.raw().to_string()),
+            HitAction::Pet(_) | HitAction::Open(_) => None,
+        }
+    }
+
+    /// Do what a click at unit `(x, y)` does by itself; the page to open, for
+    /// one that opens one. An agent's is [`agent_at`](Self::agent_at)'s.
     pub fn click(&mut self, x: u16, y: u16, now_ms: f64) -> Option<String> {
         let now = pixtuoid_scene::anim::from_epoch_ms(now_ms);
         let petting = self.session.showing_pets(&self.pets, now).petting;
@@ -225,8 +234,6 @@ impl LiveOffice {
                 None
             }
             HitAction::Open(url) => Some(url.to_owned()),
-            // The agent's terminal is the server's to raise, which this
-            // prototype doesn't ask of it.
             HitAction::Focus(_) => None,
         }
     }
