@@ -50,6 +50,7 @@ pub(crate) const DESCRIPTOR: SourceDescriptor = SourceDescriptor {
             meta_file: None,
             cwd_extractor: extract_codex_cwd,
             parent_extractor: Some(extract_codex_parent),
+            parent_from_path: None,
             #[cfg(feature = "native")]
             native: native::TRANSCRIPT,
         }),

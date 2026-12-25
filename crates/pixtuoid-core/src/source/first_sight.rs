@@ -222,8 +222,7 @@ pub(crate) fn transcript_session(
 }
 
 /// The `SessionStart` a transcript's first sight registers for its
-/// [`transcript_session`]; its `subagents/` nesting names the parent before its
-/// head does.
+/// [`transcript_session`]; its nesting names the parent before its head does.
 pub(crate) fn first_sight_start(
     path: &Path,
     source: &str,
@@ -237,8 +236,14 @@ pub(crate) fn first_sight_start(
         source: source.to_string(),
         session_id,
         cwd,
-        parent_id: detect_parent_id(path, source)
-            .or_else(|| head_parent.map(|p| AgentId::from_parts(source, &p))),
+        parent_id: detect_parent_id(path, source).or_else(|| {
+            // Folded as the parent's own id is.
+            let key = crate::id::normalize_path_key(&path.to_string_lossy());
+            crate::source::registry::parent_from_path_for(source)
+                .and_then(|parent| parent(Path::new(&key)))
+                .or(head_parent)
+                .map(|p| AgentId::from_parts(source, &p))
+        }),
     }
 }
 

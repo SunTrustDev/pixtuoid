@@ -62,6 +62,7 @@ pub(crate) const DESCRIPTOR: SourceDescriptor = SourceDescriptor {
             meta_file: None,
             cwd_extractor: extract_top_level_cwd,
             parent_extractor: None,
+            parent_from_path: Some(omp_parent_key_from_path),
             #[cfg(feature = "native")]
             native: native::TRANSCRIPT,
         }),

@@ -40,6 +40,7 @@ pub(crate) const DESCRIPTOR: SourceDescriptor = SourceDescriptor {
             // `workspacePaths`.
             cwd_extractor: extract_top_level_cwd,
             parent_extractor: None,
+            parent_from_path: None,
             #[cfg(feature = "native")]
             native: native::TRANSCRIPT,
         }),

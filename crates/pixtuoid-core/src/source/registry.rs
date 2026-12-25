@@ -305,6 +305,13 @@ pub(crate) struct Transcript {
         expect(dead_code, reason = "only a tree walk reads it")
     )]
     pub(crate) parent_extractor: Option<ParentExtractor>,
+    /// The key of the parent a transcript's own path names, for a source that
+    /// nests a child's file under its parent's; CC's `subagents/` is read for all.
+    #[cfg_attr(
+        not(any(feature = "native", feature = "harness")),
+        expect(dead_code, reason = "only a tree walk reads it")
+    )]
+    pub(crate) parent_from_path: Option<fn(&std::path::Path) -> Option<String>>,
     #[cfg(feature = "native")]
     pub(crate) native: NativeTranscript,
 }
@@ -617,6 +624,12 @@ pub fn cwd_extractor_for(source: &str) -> CwdExtractor {
     descriptor_for(source)
         .and_then(|d| d.cwd_extractor())
         .unwrap_or(extract_top_level_cwd)
+}
+
+/// `source`'s reader of the parent a transcript's path names.
+#[cfg(any(feature = "native", feature = "harness"))]
+pub(crate) fn parent_from_path_for(source: &str) -> Option<fn(&std::path::Path) -> Option<String>> {
+    descriptor_for(source).and_then(|d| d.transcript()?.parent_from_path)
 }
 
 /// `source`'s first-sight parent extractor, if its transcripts name a parent.
