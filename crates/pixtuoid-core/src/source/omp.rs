@@ -775,6 +775,22 @@ fn omp_label(source: &str, text: &str) -> String {
     crate::state::SlotLabel::join(prefix, &ellipsize(text, MAX_DECODED_FIELD_CHARS))
 }
 
+/// The label the entry's title names, `None` when it has none. Its icons are
+/// left out: a private-use character, as Nerd Fonts' are, means nothing outside
+/// the font that drew it, and shows as a replacement glyph.
+fn omp_title(source: &str, entry: &serde_json::Map<String, Value>) -> Option<String> {
+    let title: String = non_empty(entry, TITLE_FIELD)?
+        .chars()
+        .filter(|&c| !is_private_use(c))
+        .collect();
+    crate::source::decoder::non_blank(&title).map(|title| omp_label(source, title.trim()))
+}
+
+/// The Unicode private-use areas.
+fn is_private_use(c: char) -> bool {
+    matches!(c, '\u{E000}'..='\u{F8FF}' | '\u{F0000}'..='\u{FFFFD}' | '\u{100000}'..='\u{10FFFD}')
+}
+
 /// omp label: a NESTED transcript is a subagent, and its file STEM is the
 /// human-authored `tasks[].name` the parent dispatched it under (`Alpha`,
 /// `OmpWireFormat`) — which the default deriver throws away. omp subagents run
@@ -811,7 +827,7 @@ pub(crate) fn omp_derive_label(path: &Path, source: &str, cwd: &Path) -> String 
 pub(crate) fn omp_head_title(v: &Value) -> Option<String> {
     let obj = v.as_object()?;
     matches!(obj.get("type").and_then(|t| t.as_str()), Some(TITLE)).then_some(())?;
-    non_empty(obj, TITLE_FIELD).map(|title| omp_label(SOURCE_NAME, title))
+    omp_title(SOURCE_NAME, obj)
 }
 /// The entry's id and timestamp, then `tail`: unique across omp's
 /// transcripts, which an entry id alone is not (8 hex chars, checked against
@@ -963,13 +979,13 @@ pub fn decode_omp_line(transcript_path: &str, source: &str, v: Value) -> Vec<Age
         // The only human-readable name a ROOT transcript has. An unguarded Rename
         // would blank it and wipe every subagent's dispatch-name label — the empty
         // slot's WHY is on `omp_head_title`.
-        TITLE | TITLE_CHANGE => match non_empty(obj, TITLE_FIELD) {
-            Some(title) => vec![AgentEvent::Rename {
+        TITLE | TITLE_CHANGE => omp_title(source, obj)
+            .map(|label| AgentEvent::Rename {
                 agent_id: acting,
-                label: omp_label(source, title),
-            }],
-            None => vec![],
-        },
+                label,
+            })
+            .into_iter()
+            .collect(),
         // Not sprite-visible (`model_change` among them — see `ROLE_ASSISTANT`).
         _ => vec![],
     }
@@ -1539,6 +1555,23 @@ mod tests {
         assert_eq!(
             head(r#"{"type":"title","v":1,"title":"Raise PR for working branch","pad":"   "}"#),
             Some("om·Raise PR for working branch".to_string())
+        );
+        // A Nerd Font icon ahead of the words, from each private-use area.
+        for icon in ['\u{e721}', '\u{f06a9}', '\u{100001}'] {
+            assert_eq!(
+                head(&format!(
+                    r#"{{"type":"title","v":1,"title":"{icon} UNITY: Improve"}}"#
+                )),
+                Some("om·UNITY: Improve".to_string())
+            );
+        }
+        assert_eq!(
+            head(&format!(
+                "{{\"type\":\"title\",\"v\":1,\"title\":\"{}\"}}",
+                '\u{f06a9}'
+            )),
+            None,
+            "an icon alone names nothing"
         );
         // Empty/missing slot, and the OTHER entry types that carry a `title`
         // key: only the line-1 slot is the head carrier, and a subagent's slot
