@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>pixtuoid</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/app.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <canvas id="office" role="img" aria-label="Your agents' office"></canvas>
+    <div id="tip" role="tooltip" hidden></div>
+    <p id="status" role="status">Opening the office…</p>
+    <nav id="bar" aria-label="Office controls">
+      <span id="floors" hidden>
+        <button id="down" type="button" aria-label="Floor down" title="Floor down (↓)">▼</button>
+        <output id="floor"></output>
+        <button id="up" type="button" aria-label="Floor up" title="Floor up (↑)">▲</button>
+      </span>
+      <button id="out" type="button" aria-label="Zoom out" title="Zoom out, more desks (−)">−</button>
+      <button id="in" type="button" aria-label="Zoom in" title="Zoom in (+)">+</button>
+      <select id="theme" aria-label="Theme"></select>
+      <button id="full" type="button" aria-label="Full screen" title="Full screen (F)">⛶</button>
+    </nav>
+  </body>
+</html>

@@ -139,6 +139,9 @@ audio = ["dep:rodio", "dep:rtrb"]
 # `pixtuoid serve` and `pixtuoid pair`. ring's build script compiles C for the
 # target, whose headers the cross-lints don't have, so they leave this out.
 serve = ["dep:tokio-rustls", "dep:rcgen", "dep:ring", "dep:qrcode", "dep:whoami", "dep:zbus"]
+# `pixtuoid web`. Off by default: it embeds the page `scripts/build-web-app.sh`
+# builds from pixtuoid-web.
+web = []
 
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }

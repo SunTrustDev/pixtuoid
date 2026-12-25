@@ -29,6 +29,8 @@ pub(crate) mod sources;
 pub(crate) mod term;
 pub(crate) mod tui;
 pub(crate) mod version;
+#[cfg(feature = "web")]
+pub(crate) mod web;
 
 /// What the examples, the integration tests and the benches reach: each is a
 /// separate crate, and this is the only path they have into the lib, so a

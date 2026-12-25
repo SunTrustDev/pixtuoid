@@ -205,6 +205,12 @@ struct Agent {
     effort: Option<Effort>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     ultracode: bool,
+    /// What only a page on the same machine is told ([`encode_local`]): the
+    /// agent's own label, and its tool's detail or why it waits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    detail: Option<String>,
 }
 
 /// Tagged so `other` can take a newer server's state
@@ -358,6 +364,8 @@ fn project_agent(slot: &AgentSlot) -> Agent {
             at_ms: epoch_ms(e.seen_at),
         }),
         ultracode: *ultracode,
+        label: None,
+        detail: None,
     }
 }
 
@@ -430,7 +438,36 @@ pub fn encode(
     machine: &Machine,
     now: SystemTime,
 ) -> serde_json::Result<String> {
-    versioned_line(&Snapshot {
+    versioned_line(&snapshot(scene, machine, now))
+}
+
+/// [`encode`] for a reader on this machine, which may also be told each agent's
+/// label (a session's title among them), its tool's detail and why it waits:
+/// text `project_agent` keeps off a network.
+///
+/// # Errors
+///
+/// If JSON encoding fails.
+pub fn encode_local(
+    scene: &SceneState,
+    machine: &Machine,
+    now: SystemTime,
+) -> serde_json::Result<String> {
+    let mut snapshot = snapshot(scene, machine, now);
+    for (agent, slot) in snapshot.agents.iter_mut().zip(scene.agents.values()) {
+        agent.label = Some(slot.label.to_string());
+        agent.detail = match &slot.state {
+            ActivityState::Running { item } => item.as_ref().and_then(|item| item.detail.as_ref()),
+            ActivityState::RequiresAction { reason } => reason.as_ref(),
+            ActivityState::Idle => None,
+        }
+        .map(|detail| detail.to_string());
+    }
+    versioned_line(&snapshot)
+}
+
+fn snapshot(scene: &SceneState, machine: &Machine, now: SystemTime) -> Snapshot {
+    Snapshot {
         now_ms: epoch_ms(now),
         machine: machine.clone(),
         agents: scene.agents.values().map(project_agent).collect(),
@@ -439,7 +476,7 @@ pub fn encode(
             .map(|(source, instance, presence)| project_daemon(source, instance, presence))
             .collect(),
         today: scene.today.as_ref().map(project_today),
-    })
+    }
 }
 
 /// The entropy of a pairing code and of a device token.
@@ -1011,10 +1048,15 @@ fn inflate_agent(
         .map(PathBuf::from);
     let unknown_cwd = cwd.is_none();
     let cwd = cwd.unwrap_or_default();
-    let label = cwd_basename_label(prefix, &cwd).map_or_else(
-        || SlotLabel::prefix_fallback(prefix),
-        SlotLabel::cwd_derived,
-    );
+    let detail = (agent.detail.as_deref()).map(|text| Arc::from(display_safe(text)));
+    let label = if let Some(given) = &agent.label {
+        SlotLabel::renamed(display_safe(given))
+    } else {
+        cwd_basename_label(prefix, &cwd).map_or_else(
+            || SlotLabel::prefix_fallback(prefix),
+            SlotLabel::cwd_derived,
+        )
+    };
     let state_started_at = local(agent.state_since_ms);
     AgentSlot {
         agent_id: agent.id,
@@ -1029,11 +1071,11 @@ fn inflate_agent(
             Activity::Running { tool } => ActivityState::Running {
                 item: tool.map(|tool| ToolUse {
                     tool_use_id: None,
-                    detail: None,
+                    detail,
                     kind: tool.into(),
                 }),
             },
-            Activity::RequiresAction => ActivityState::RequiresAction { reason: None },
+            Activity::RequiresAction => ActivityState::RequiresAction { reason: detail },
         },
         state_started_at,
         last_event_at: state_started_at,
@@ -1353,6 +1395,35 @@ mod tests {
             clean(source);
             clean(instance.as_str());
         }
+    }
+
+    /// One agent waiting on its user, as a reader on this machine is told of it.
+    fn waiting_here() -> (SceneState, String) {
+        let mut scene = crowd(&["a"]);
+        let slot = (scene.agents.values_mut().next()).expect("a");
+        slot.label = SlotLabel::renamed("om·Fix the build");
+        slot.state = ActivityState::RequiresAction {
+            reason: Some(Arc::from("run the tests?")),
+        };
+        let line = encode_local(&scene, &machine(), at(AT)).expect("a scene encodes");
+        (scene, line)
+    }
+
+    /// A label and a wait's reason reach a reader on this machine, and no line
+    /// for a network carries either.
+    #[test]
+    fn only_a_local_line_carries_a_label_and_a_reason() {
+        let (scene, local) = waiting_here();
+        let mut office = RemoteOffice::new(caps(4));
+        office.apply(local.as_bytes(), at(AT)).expect("it applies");
+        let slot = office.scene().agents.values().next().expect("a");
+        assert_eq!(&*slot.label, "om·Fix the build");
+        let ActivityState::RequiresAction { reason } = &slot.state else {
+            panic!("{:?}", slot.state);
+        };
+        assert_eq!(reason.as_deref(), Some("run the tests?"));
+        let networked = sent(&scene);
+        assert!(!networked.contains("Fix the build") && !networked.contains("run the tests"));
     }
 
     /// One agent at a level with ultracode on.
@@ -1852,6 +1923,13 @@ mod tests {
                 &sample("office-ultracode"),
                 &in_ultracode(),
             ),
+            {
+                let text = sample("office-local");
+                let mut office = RemoteOffice::new(caps(4));
+                office.apply(text.as_bytes(), at(AT)).expect("office-local");
+                let new = waiting_here().1;
+                Sample::kept::<Versioned<'_, Snapshot>>("office-local", &text, &new)
+            },
         ];
         let on_disk: BTreeSet<_> = std::fs::read_dir(SAMPLES)
             .expect("the samples")

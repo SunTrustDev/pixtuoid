@@ -1,0 +1,90 @@
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #0b0a14;
+  color: #d8d4ea;
+  font: 13px/1.35 ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
+}
+
+#office {
+  position: fixed;
+  top: 0;
+  left: 0;
+  image-rendering: pixelated;
+}
+
+#office.acts {
+  cursor: pointer;
+}
+
+#tip {
+  position: fixed;
+  top: 0;
+  left: 0;
+  max-width: 90vw;
+  overflow: hidden;
+  white-space: pre;
+  pointer-events: none;
+  box-shadow: 4px 4px 0 rgb(0 0 0 / 0.42);
+}
+
+#status {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  margin: 0;
+  padding: 0.5em 1em;
+  translate: -50% -50%;
+  background: #0b0a14;
+}
+
+#status:empty {
+  display: none;
+}
+
+#bar {
+  position: fixed;
+  right: 12px;
+  bottom: 12px;
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  padding: 4px;
+  background: rgb(11 10 20 / 0.85);
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+
+body.awake #bar,
+#bar:focus-within {
+  opacity: 1;
+}
+
+#bar button,
+#bar select {
+  min-width: 28px;
+  height: 28px;
+  padding: 0 6px;
+  border: 0;
+  background: #242038;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+#bar button:hover,
+#bar select:hover {
+  background: #39335a;
+}
+
+#bar :focus-visible {
+  outline: 2px solid #9d8cff;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #bar {
+    transition: none;
+  }
+}

@@ -145,6 +145,20 @@ pub(crate) enum Cmd {
         #[arg(long, default_value_t = crate::serve::DEFAULT_PORT)]
         port: u16,
     },
+    /// Show the live office in a browser on this machine.
+    ///
+    /// It listens on 127.0.0.1 alone, and needs no TUI.
+    #[cfg(feature = "web")]
+    Web {
+        #[command(flatten)]
+        source: SourceArgs,
+        /// The TCP port to listen on.
+        #[arg(long, default_value_t = crate::web::DEFAULT_PORT)]
+        port: u16,
+        /// Open the page in the default browser.
+        #[arg(long)]
+        open: bool,
+    },
     /// Print a one-time QR code that pairs a device with `serve`, running or not.
     #[cfg(feature = "serve")]
     #[command(group(

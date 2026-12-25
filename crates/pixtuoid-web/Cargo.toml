@@ -19,6 +19,11 @@ workspace = true
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+# `LiveOffice`, the page `pixtuoid web` embeds, whose frame carries its own
+# words. The site's wasm leaves it and the face out.
+live = ["pixtuoid-scene/pixel-font"]
+
 [dependencies]
 # default-features = false → pixtuoid-core builds WITHOUT the native async
 # runtime (no tokio/notify) → the whole graph compiles to wasm32.

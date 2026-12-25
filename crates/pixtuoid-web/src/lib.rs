@@ -11,6 +11,8 @@
 #![cfg_attr(not(test), warn(clippy::unwrap_used))]
 
 mod audio;
+#[cfg(feature = "live")]
+mod live;
 mod script;
 
 use std::time::{Duration, SystemTime};
@@ -349,29 +351,11 @@ impl Office {
     /// pixels, then stepped down while the office would not lay out and so paint
     /// nothing, as the floating window steps down.
     pub fn fit(&self, px_w: u32, px_h: u32) -> Vec<u32> {
-        let density = self.fit.density();
-        let d = density.get();
-        let px = |n: u32| u16::try_from(n).unwrap_or(u16::MAX);
-        let surface = Size {
-            w: px(px_w),
-            h: px(px_h),
-        };
-        let natural = px(px_h.saturating_add(FRAMING_UNITS_H / 2) / FRAMING_UNITS_H)
-            .max(MIN_UPSCALE.saturating_mul(d));
-        let natural = PixelFit::at_least_density(natural, density, surface)
-            .scale()
-            .get();
-        let units = |s: u16| (px_w.div_ceil(u32::from(s)), px_h.div_ceil(u32::from(s)));
-        let min = pixtuoid_scene::layout::min_layout_size();
-        let lays_out = |s: u16| {
-            let (w, h) = units(s);
-            w >= u32::from(min.w) && h >= u32::from(min.h)
-        };
-        let scale = std::iter::successors(Some(natural), |&s| s.checked_sub(d).filter(|&s| s >= d))
-            .find(|&s| lays_out(s))
-            .unwrap_or(d);
-        let (w, h) = units(scale);
-        vec![w, h, u32::from(scale), u32::from(scale / d)]
+        fit_surface(
+            self.fit.density(),
+            (FRAMING_UNITS_H, MIN_UPSCALE),
+            (px_w, px_h),
+        )
     }
 
     /// Hire one more agent: a new coworker walks into the background office,
@@ -762,6 +746,36 @@ fn expand_rgba(rgba: &mut Vec<u8>, buf: &pixtuoid_scene::sprite::RgbBuffer) {
     for c in px {
         rgba.extend_from_slice(&[c.r, c.g, c.b, 255]);
     }
+}
+
+/// [`Office::fit`]'s rule for art of `density`, aiming `units_h` units tall at
+/// `min_upscale` whole pixels an art pixel or more.
+fn fit_surface(
+    density: pixtuoid_scene::sprite::format::Density,
+    (units_h, min_upscale): (u32, u16),
+    (px_w, px_h): (u32, u32),
+) -> Vec<u32> {
+    let d = density.get();
+    let px = |n: u32| u16::try_from(n).unwrap_or(u16::MAX);
+    let surface = Size {
+        w: px(px_w),
+        h: px(px_h),
+    };
+    let natural = px(px_h.saturating_add(units_h / 2) / units_h).max(min_upscale.saturating_mul(d));
+    let natural = PixelFit::at_least_density(natural, density, surface)
+        .scale()
+        .get();
+    let units = |s: u16| (px_w.div_ceil(u32::from(s)), px_h.div_ceil(u32::from(s)));
+    let min = pixtuoid_scene::layout::min_layout_size();
+    let lays_out = |s: u16| {
+        let (w, h) = units(s);
+        w >= u32::from(min.w) && h >= u32::from(min.h)
+    };
+    let scale = std::iter::successors(Some(natural), |&s| s.checked_sub(d).filter(|&s| s >= d))
+        .find(|&s| lays_out(s))
+        .unwrap_or(d);
+    let (w, h) = units(scale);
+    vec![w, h, u32::from(scale), u32::from(scale / d)]
 }
 
 /// What [`Office::send_hook`] reports of one line.
