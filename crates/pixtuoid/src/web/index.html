@@ -6,11 +6,13 @@
     <meta name="color-scheme" content="dark" />
     <title>pixtuoid</title>
     <link rel="icon" href="data:," />
-    <link rel="stylesheet" href="/app.css" />
-    <script type="module" src="/app.js"></script>
+    <link rel="stylesheet" href="./app.css" />
+    <script type="module" src="./app.js"></script>
   </head>
   <body>
-    <canvas id="office" role="img" aria-label="Your agents' office"></canvas>
+    <div id="stage">
+      <canvas id="office" role="img" aria-label="Your agents' office"></canvas>
+    </div>
     <div id="tip" role="tooltip" hidden></div>
     <p id="status" role="status">Opening the office…</p>
     <nav id="directory" aria-label="Floors" hidden></nav>

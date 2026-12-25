@@ -56,7 +56,7 @@ const HEADERS: &str = "Cache-Control: no-store\r\n\
 
 /// The page's files: its path, type and bytes. The last two are
 /// `scripts/build-web-app.sh`'s.
-const FILES: [(&str, &str, &[u8]); 5] = [
+const FILES: [(&str, &str, &[u8]); 6] = [
     (
         "/",
         "text/html; charset=utf-8",
@@ -73,6 +73,11 @@ const FILES: [(&str, &str, &[u8]); 5] = [
         include_bytes!("app.js"),
     ),
     (
+        "/link.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("link.js"),
+    ),
+    (
         "/pixtuoid_web.js",
         "text/javascript; charset=utf-8",
         include_bytes!("dist/pixtuoid_web.js"),
@@ -87,16 +92,28 @@ const FILES: [(&str, &str, &[u8]); 5] = [
 /// Where the page reads the office from.
 const EVENTS: &str = "/events";
 
-/// Serve the page until a quit signal, which the caller re-raises.
+/// Serve the page until a quit signal, which the caller re-raises, or with
+/// `until_eof` until standard input closes: a host that starts this holds the
+/// other end, and even one that is killed lets go of it.
 ///
 /// # Errors
 ///
 /// If the port is taken.
-pub(crate) fn run(cfg: RunConfig, port: u16, open: bool) -> Result<QuitSignal> {
-    crate::runtime::on_runtime(|rt| rt.block_on(serve(cfg, port, open)))?
+pub(crate) fn run(
+    cfg: RunConfig,
+    port: u16,
+    open: bool,
+    until_eof: bool,
+) -> Result<Option<QuitSignal>> {
+    crate::runtime::on_runtime(|rt| rt.block_on(serve(cfg, port, open, until_eof)))?
 }
 
-async fn serve(cfg: RunConfig, port: u16, open: bool) -> Result<QuitSignal> {
+async fn serve(
+    cfg: RunConfig,
+    port: u16,
+    open: bool,
+    until_eof: bool,
+) -> Result<Option<QuitSignal>> {
     let RunConfig {
         socket, connected, ..
     } = cfg;
@@ -107,6 +124,7 @@ async fn serve(cfg: RunConfig, port: u16, open: bool) -> Result<QuitSignal> {
             format!("could not listen on port {port}; is `pixtuoid web` already running?")
         })?;
     let mut quit = pin!(QuitArms::arm().signalled());
+    let mut eof = pin!(stdin_closed(until_eof));
 
     let capacities = [FALLBACK_DESKS; MAX_FLOORS];
     let (sink, scene) = SceneSink::latest(capacities);
@@ -155,9 +173,25 @@ async fn serve(cfg: RunConfig, port: u16, open: bool) -> Result<QuitSignal> {
                     let _ = writeln!(out, "{}", format_source_death(death));
                 }
             }
-            signal = &mut quit => return Ok(signal),
+            signal = &mut quit => return Ok(Some(signal)),
+            () = &mut eof => return Ok(None),
         }
     }
+}
+
+/// Ends once standard input does; never, unless `watched`.
+async fn stdin_closed(watched: bool) {
+    if !watched {
+        return std::future::pending().await;
+    }
+    let (closed, wait) = tokio::sync::oneshot::channel();
+    // Its own thread: a read of standard input can't be cancelled, and one of the
+    // runtime's would hold up its shutdown.
+    std::thread::spawn(move || {
+        let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+        let _ = closed.send(());
+    });
+    let _ = wait.await;
 }
 
 /// What a connection reads from.

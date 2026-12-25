@@ -8,10 +8,14 @@ body {
   font: 13px/1.35 ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
 }
 
-#office {
+#stage {
   position: fixed;
-  top: 0;
-  left: 0;
+  inset: 0;
+  overflow: hidden;
+}
+
+#office {
+  display: block;
   image-rendering: pixelated;
 }
 

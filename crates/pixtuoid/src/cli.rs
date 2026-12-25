@@ -158,6 +158,9 @@ pub(crate) enum Cmd {
         /// Open the page in the default browser.
         #[arg(long)]
         open: bool,
+        /// Quit when standard input closes, for a program that runs this one.
+        #[arg(long)]
+        until_eof: bool,
     },
     /// Print a one-time QR code that pairs a device with `serve`, running or not.
     #[cfg(feature = "serve")]

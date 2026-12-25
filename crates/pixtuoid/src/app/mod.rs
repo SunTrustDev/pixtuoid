@@ -150,7 +150,12 @@ fn dispatch(cmd: Cmd, drift: doctor::DriftSeen) -> Result<Option<runtime::QuitSi
             Some(crate::serve::run(rc, port)?)
         }
         #[cfg(feature = "web")]
-        Cmd::Web { source, port, open } => {
+        Cmd::Web {
+            source,
+            port,
+            open,
+            until_eof,
+        } => {
             // Headless's boot: no painter.
             let rc = build_run_config(
                 crate::cli::PaintArgs::default(),
@@ -160,7 +165,7 @@ fn dispatch(cmd: Cmd, drift: doctor::DriftSeen) -> Result<Option<runtime::QuitSi
                 crate::cli::LookArgs::default(),
                 drift,
             )?;
-            Some(crate::web::run(rc, port, open)?)
+            crate::web::run(rc, port, open, until_eof)?
         }
         #[cfg(feature = "serve")]
         Cmd::Pair {

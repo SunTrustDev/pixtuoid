@@ -1,8 +1,10 @@
-// The live office's page: feeds the wasm office the server's lines, draws its
-// frames, and hands it the pointer.
-import init, { LiveOffice } from "/pixtuoid_web.js";
+// The live office's page: feeds the wasm office the lines `link.js` brings, draws
+// its frames, and hands it the pointer. A browser tab and Orca's panel share it.
+import { connect, focus, load, openPage, save } from "./link.js";
+import init, { LiveOffice } from "./pixtuoid_web.js";
 
 const $ = (id) => document.getElementById(id);
+const stage = $("stage");
 const canvas = $("office");
 const ctx = canvas.getContext("2d", { alpha: false });
 const status = $("status");
@@ -13,27 +15,10 @@ const FRAME_MS = 1000 / 30;
 /** How many layout units tall each zoom step frames: more units, more desks. */
 const FRAMINGS = [80, 100, 130, 170, 220, 280];
 const DEFAULT_ZOOM = 2;
-/** Longer than the server's heartbeat: a silent stream is a dead one. */
-const SILENCE_MS = 20_000;
-
-const saved = (key) => {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-};
-const save = (key, value) => {
-  try {
-    localStorage.setItem(key, value);
-  } catch {
-    // Private browsing: the choice lasts as long as the page.
-  }
-};
 
 let office;
 let memory;
-let zoom = FRAMINGS[Number(saved("zoom") ?? DEFAULT_ZOOM)] ? Number(saved("zoom") ?? DEFAULT_ZOOM) : DEFAULT_ZOOM;
+let zoom = DEFAULT_ZOOM;
 /** The office's size in units, and CSS pixels per unit. */
 let units = { w: 0, h: 0, css: 1 };
 let pointer = null;
@@ -41,8 +26,8 @@ let due = 0;
 
 function layOut() {
   const dpr = window.devicePixelRatio || 1;
-  const pxW = Math.max(1, Math.round(innerWidth * dpr));
-  const pxH = Math.max(1, Math.round(innerHeight * dpr));
+  const pxW = Math.max(1, Math.round(stage.clientWidth * dpr));
+  const pxH = Math.max(1, Math.round(stage.clientHeight * dpr));
   const [w, h, perUnit] = office.fit(pxW, pxH, FRAMINGS[zoom]);
   units = { w, h, css: perUnit / dpr };
   canvas.width = w * office.scale();
@@ -192,57 +177,33 @@ function say(text) {
   }, 2500);
 }
 
-/** Ask the server for the terminal of the agent `id`. */
 async function openTerminal(id) {
   try {
-    const reply = await fetch(`/focus/${id}`, { method: "POST", headers: { "X-Pixtuoid": "1" } });
-    if (!reply.ok) say("No terminal found for this agent");
+    if (!(await focus(id))) say("No terminal found for this agent");
   } catch {
     say("The office is offline");
   }
 }
 
-function connect() {
-  let events;
-  let silence;
-  const lost = () => {
-    office.set_offline(true);
-    due = 0;
-    document.title = "pixtuoid (offline)";
-  };
-  const open = () => {
-    events?.close();
-    events = new EventSource("/events");
-    const listen = () => {
-      clearTimeout(silence);
-      silence = setTimeout(() => {
-        lost();
-        open();
-      }, SILENCE_MS);
-    };
-    listen();
-    events.onmessage = ({ data }) => {
-      listen();
-      try {
-        office.apply(data, Date.now());
-      } catch (error) {
-        // Another version's server: this page is the old one.
-        status.textContent = `Reload the page: ${error.message}`;
-        return;
-      }
-      if (!hush) status.textContent = "";
-      office.set_offline(false);
-      due = 0;
-      const [waiting, running] = office.tally();
-      document.title = waiting ? `(${waiting}!) pixtuoid` : running ? `(${running}) pixtuoid` : "pixtuoid";
-    };
-    // The browser retries by itself, unless it gave up.
-    events.onerror = () => {
-      lost();
-      if (events.readyState === EventSource.CLOSED) setTimeout(open, 2000);
-    };
-  };
-  open();
+function lost() {
+  office.set_offline(true);
+  due = 0;
+  document.title = "pixtuoid (offline)";
+}
+
+function line(data) {
+  try {
+    office.apply(data, Date.now());
+  } catch (error) {
+    // Another version's server: this page is the old one.
+    status.textContent = `Reload the page: ${error.message}`;
+    return;
+  }
+  if (!hush) status.textContent = "";
+  office.set_offline(false);
+  due = 0;
+  const [waiting, running] = office.tally();
+  document.title = waiting ? `(${waiting}!) pixtuoid` : running ? `(${running}) pixtuoid` : "pixtuoid";
 }
 
 let asleep;
@@ -252,8 +213,8 @@ function wake() {
   asleep = setTimeout(() => document.body.classList.remove("awake"), 2500);
 }
 
-function listen() {
-  addEventListener("resize", layOut);
+function listen(kept) {
+  new ResizeObserver(layOut).observe(stage);
   addEventListener("pointermove", (event) => {
     wake();
     pointer = event.target === canvas ? unitAt(event) : null;
@@ -268,7 +229,7 @@ function listen() {
     const agent = office.agent_at(x, y);
     if (agent) openTerminal(agent);
     const url = office.click(x, y, Date.now());
-    if (url) window.open(url, "_blank", "noopener");
+    if (url) openPage(url);
     due = 0;
   });
   const fullScreen = () =>
@@ -296,10 +257,9 @@ function listen() {
 
   const theme = $("theme");
   theme.append(...LiveOffice.themes().map((name) => new Option(name, name)));
-  const chosen = saved("theme");
-  if (chosen && LiveOffice.themes().includes(chosen)) {
-    theme.value = chosen;
-    office.set_theme(chosen);
+  if (LiveOffice.themes().includes(kept.theme)) {
+    theme.value = kept.theme;
+    office.set_theme(kept.theme);
   }
   theme.onchange = () => {
     office.set_theme(theme.value);
@@ -317,11 +277,16 @@ function listen() {
 }
 
 try {
-  ({ memory } = await init({ module_or_path: "/pixtuoid_web_bg.wasm" }));
+  const [exports, kept] = await Promise.all([
+    init({ module_or_path: new URL("./pixtuoid_web_bg.wasm", import.meta.url) }),
+    load(["zoom", "theme"]),
+  ]);
+  memory = exports.memory;
+  if (FRAMINGS[kept.zoom]) zoom = Number(kept.zoom);
   office = new LiveOffice();
-  listen();
   layOut();
-  connect();
+  listen(kept);
+  connect({ line, lost });
   frame();
 } catch (error) {
   status.textContent = `The office could not open: ${error.message}`;
