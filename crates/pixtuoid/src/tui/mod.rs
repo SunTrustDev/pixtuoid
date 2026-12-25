@@ -533,7 +533,6 @@ pub(crate) async fn run_tui(session: TuiSession) -> Result<Option<QuitSignal>> {
         let mut frames = frame_clock(pixtuoid_scene::anim::PAINT_FRAME);
         // Right before input is read: a probe reply landing after this flush
         // reaches the key dispatch as keys.
-        #[cfg(unix)]
         crate::term::discard_unread_replies();
         let mut events = EventStream::new();
         let mut snapshot = scene_rx.borrow().clone();

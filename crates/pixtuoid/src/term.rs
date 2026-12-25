@@ -12,13 +12,17 @@
 //! skip the round-trip, and `$PIXTUOID_NO_TRUECOLOR_WARN` is an explicit user
 //! override; neither is a heuristic.
 
+#[cfg(windows)]
+mod console;
+#[cfg(windows)]
+pub(crate) use console::{discard_unread_replies, query_tty};
+
 /// How long [`query_tty`] waits for a reply. Each query ends on a request the
 /// terminal answers last ([`DA1`], or the graphics probe's device status), so
 /// an answering terminal ends the wait as soon as its reply is in, and the
 /// budget is spent only where nothing answers (a hidden tmux pane refusing
 /// passthrough): it is sized for the slowest link a reply crosses, an ssh
 /// session's round trip, not for the normal case.
-#[cfg(unix)]
 #[doc(hidden)]
 pub const QUERY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
 
@@ -270,31 +274,22 @@ pub(crate) fn query_truecolor() -> Truecolor {
 /// recognized) when it doesn't know the mode, or leaves unanswered without
 /// DECRQM
 /// (<https://github.com/contour-terminal/vt-extensions/blob/05050a11e793c8f4362bf4e34a59ed3f7e5105fe/synchronized-output.md#feature-detection>).
-#[cfg(unix)]
 const SYNC_OUTPUT_PROBE: &[u8] = b"\x1b[?2026$p";
 
 /// Whether the terminal holds a frame between `CSI ? 2026 h` and `CSI ? 2026 l`
 /// and shows it whole: its DECRPM for mode 2026 is set (1) or reset (2).
-#[cfg(unix)]
 pub(crate) fn query_sync_output() -> bool {
     ask_until_da1(SYNC_OUTPUT_PROBE).is_some_and(|reply| sync_output_reported(&reply))
-}
-
-#[cfg(not(unix))]
-pub(crate) fn query_sync_output() -> bool {
-    false
 }
 
 /// The primary device attributes request, which a terminal answers after the
 /// queries ahead of it, so its reply ends the wait whether or not they were
 /// answered: the detection kitty's protocols prescribe
 /// (<https://sw.kovidgoyal.net/kitty/keyboard-protocol/#detection-of-support-for-this-protocol>).
-#[cfg(unix)]
 const DA1: &[u8] = b"\x1b[c";
 
 /// The terminal's reply to `query`, read through DA1's; `None` when the
 /// terminal could not be asked.
-#[cfg(unix)]
 fn ask_until_da1(query: &[u8]) -> Option<Vec<u8>> {
     let mut reply = Vec::new();
     query_tty(&[query, DA1].concat(), MAX_DA1_REPLY_BYTES, |chunk| {
@@ -305,7 +300,6 @@ fn ask_until_da1(query: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// A DA1 reply, `CSI ? Ps ; ... c`, has arrived.
-#[cfg(any(unix, test))]
 fn da1_answered(reply: &[u8]) -> bool {
     reply.windows(3).enumerate().any(|(i, w)| {
         w == b"\x1b[?"
@@ -317,7 +311,6 @@ fn da1_answered(reply: &[u8]) -> bool {
 }
 
 /// The reply carries mode 2026's DECRPM as set (1) or reset (2).
-#[cfg(any(unix, test))]
 fn sync_output_reported(reply: &[u8]) -> bool {
     [b"\x1b[?2026;1$y", b"\x1b[?2026;2$y"]
         .iter()
@@ -392,11 +385,9 @@ impl Drop for TermiosRestore {
 
 /// Per-`read` chunk: a longer reply arrives over several reads, within the one
 /// budget.
-#[cfg(unix)]
 pub const TTY_READ_CHUNK: usize = 64;
 /// Hard cap on a reply read through DA1's before giving up — the bound just
 /// stops a chatty/garbage stream from looping.
-#[cfg(unix)]
 const MAX_DA1_REPLY_BYTES: usize = 1024;
 
 /// Read the terminal's reply into `on_reply`, bounded by [`QUERY_TIMEOUT`] and

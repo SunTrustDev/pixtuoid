@@ -24,7 +24,6 @@ pub(crate) const ST: &[u8] = b"\x1b\\";
 
 pub(crate) mod iterm2;
 pub(crate) mod kitty;
-#[cfg(unix)]
 mod probe;
 #[cfg(unix)]
 pub(crate) mod shm;
@@ -32,7 +31,6 @@ pub(crate) mod sixel;
 pub(crate) mod tiles;
 mod wire;
 
-#[cfg(unix)]
 pub(crate) use probe::probe;
 
 /// [`ImageProtocol::image_budget`]'s for kitty: what Ghostty, re-scanning
@@ -356,8 +354,6 @@ pub(crate) enum ClassicReason {
     OverSsh,
     /// `auto` or `classic` inside GNU screen: the terminal was not asked.
     InsideScreen,
-    /// This build has no query to run ([`probe()`]).
-    Unsupported,
     /// The terminal was never asked.
     NotQueried,
     /// The terminal was asked and its reply never completed.
@@ -578,37 +574,15 @@ pub(crate) enum Probe {
     /// What the terminal's reply and the environment established — the
     /// environment alone where the reply never completed but the environment
     /// names a protocol (see [`probe()`]).
-    #[cfg_attr(
-        all(not(unix), not(test)),
-        expect(dead_code, reason = "only the Unix graphics probe returns it")
-    )]
     Answered(Detected),
     /// The terminal was never asked: the caller said not to, or no controlling
     /// terminal took the query.
-    #[cfg_attr(
-        all(not(unix), not(test)),
-        expect(dead_code, reason = "only the Unix graphics probe returns it")
-    )]
     NotQueried,
     /// The terminal was asked, its reply never completed, and the environment
     /// names no protocol to fall back on.
-    #[cfg_attr(
-        all(not(unix), not(test)),
-        expect(dead_code, reason = "only the Unix graphics probe returns it")
-    )]
     NoAnswer,
     /// Inside tmux with `allow-passthrough` off, so nothing was asked.
-    #[cfg_attr(
-        all(not(unix), not(test)),
-        expect(dead_code, reason = "only the Unix graphics probe returns it")
-    )]
     TmuxPassthroughOff,
-    /// This build cannot ask ([`probe()`]).
-    #[cfg_attr(
-        all(unix, not(test)),
-        expect(dead_code, reason = "only the non-Unix probe returns it")
-    )]
-    Unsupported,
 }
 
 /// The natural scale: what the CELL alone makes a logical unit, before the
@@ -669,7 +643,6 @@ pub(crate) fn resolve(
         Probe::NotQueried => return classic(ClassicReason::NotQueried),
         Probe::NoAnswer => return classic(ClassicReason::NoAnswer),
         Probe::TmuxPassthroughOff => return classic(ClassicReason::TmuxPassthroughOff),
-        Probe::Unsupported => return classic(ClassicReason::Unsupported),
     };
     let Some(protocol) = forced.or(d.protocol) else {
         return classic(if d.unanimated {
@@ -717,9 +690,6 @@ impl ClassicReason {
                  answers no protocol — `--look {}` asks anyway",
                 LookMode::Named(LookKind::Cutaway)
             ),
-            Self::Unsupported => {
-                "this build cannot ask the terminal for graphics (not on Unix)".to_string()
-            }
             Self::NotQueried => "the terminal was not asked (stdout is not a terminal, there \
                  is no controlling terminal, or $TERM is dumb) — run in an interactive \
                  terminal to see what it supports"
@@ -815,13 +785,6 @@ pub(crate) fn terminal_cells() -> TermSize {
     crossterm::terminal::size()
         .map(|(width, height)| TermSize { width, height })
         .unwrap_or_default()
-}
-
-/// Off Unix, where `term::query_tty` (termios) has no counterpart, nothing
-/// asks.
-#[cfg(not(unix))]
-pub(crate) fn probe(_ask: bool) -> Probe {
-    Probe::Unsupported
 }
 
 impl Plan {
@@ -1577,20 +1540,11 @@ mod tests {
         }
     }
 
-    /// `run` and `doctor` plan through the one probe this platform has, so
-    /// neither prints a protocol the other never sees: off Unix it never asks.
+    /// `run` and `doctor` plan through the one probe, so neither prints a
+    /// protocol the other never sees.
     #[test]
-    fn the_platform_probe_asks_only_where_run_can() {
-        let can_ask = cfg!(unix);
-        let unasked = if can_ask {
-            Probe::NotQueried
-        } else {
-            Probe::Unsupported
-        };
-        assert_eq!(probe(false), unasked, "doctor, piped");
-        if !can_ask {
-            assert_eq!(probe(true), Probe::Unsupported, "run");
-        }
+    fn a_probe_told_not_to_ask_does_not() {
+        assert_eq!(probe(false), Probe::NotQueried, "doctor, piped");
     }
 
     /// Every other choice asks a local terminal exactly once and plans from
@@ -1688,7 +1642,6 @@ mod tests {
                 BASE_ONLY,
                 ClassicReason::TmuxPassthroughOff,
             ),
-            (Probe::Unsupported, BASE_ONLY, ClassicReason::Unsupported),
             (
                 Probe::Answered(Detected {
                     protocol: Some(ImageProtocol::Kitty),
@@ -1863,13 +1816,6 @@ mod tests {
             (
                 LOCAL,
                 look(LookMode::Auto),
-                Probe::Unsupported,
-                BUNDLED,
-                "this build cannot ask the terminal for graphics (not on Unix)",
-            ),
-            (
-                LOCAL,
-                look(LookMode::Auto),
                 Probe::NotQueried,
                 BUNDLED,
                 "the terminal was not asked (stdout is not a terminal, there is no controlling \
@@ -1960,23 +1906,22 @@ mod tests {
                 panic!("{probe:?} must fall back");
             };
             seen.insert(match reason {
-                ClassicReason::Unsupported => 1,
-                ClassicReason::NotQueried => 2,
-                ClassicReason::NoAnswer => 3,
-                ClassicReason::NoProtocol => 4,
-                ClassicReason::TmuxPassthroughOff => 5,
-                ClassicReason::NoCellSize => 6,
-                ClassicReason::TmuxNeedsKitty(_) => 7,
-                ClassicReason::CellTooSmall { .. } => 8,
-                ClassicReason::NoCutawayProtocol => 9,
-                ClassicReason::OverSsh => 10,
-                ClassicReason::InsideScreen => 11,
+                ClassicReason::NotQueried => 1,
+                ClassicReason::NoAnswer => 2,
+                ClassicReason::NoProtocol => 3,
+                ClassicReason::TmuxPassthroughOff => 4,
+                ClassicReason::NoCellSize => 5,
+                ClassicReason::TmuxNeedsKitty(_) => 6,
+                ClassicReason::CellTooSmall { .. } => 7,
+                ClassicReason::NoCutawayProtocol => 8,
+                ClassicReason::OverSsh => 9,
+                ClassicReason::InsideScreen => 10,
             });
             let row = row_in(&env, choice, probe, max_density);
             assert_eq!(row, format!("graphics: classic half-blocks — {want}"));
             rows.insert(row);
         }
-        assert_eq!(seen.len(), 11, "every reason has a pinned row");
+        assert_eq!(seen.len(), 10, "every reason has a pinned row");
         assert_eq!(rows.len(), n, "no two reasons print the same row");
     }
 

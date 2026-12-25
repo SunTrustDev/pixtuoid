@@ -283,9 +283,13 @@ pub(crate) fn probe(ask: bool) -> Probe {
         None => Probe::NotQueried,
         Some(false) => unanswered(&hints, window_cell()),
         Some(true) => {
+            #[cfg_attr(not(unix), expect(unused_mut, reason = "shared memory is Unix-only"))]
             let mut d = detected(&reader.answer(), &hints, window_cell());
             // Never through tmux: see `resolve`.
-            d.shm = super::Route::may_share(d.protocol, d.tmux) && reads_shared_memory();
+            #[cfg(unix)]
+            {
+                d.shm = super::Route::may_share(d.protocol, d.tmux) && reads_shared_memory();
+            }
             Probe::Answered(d)
         }
     }
@@ -293,6 +297,7 @@ pub(crate) fn probe(ask: bool) -> Probe {
 
 /// Whether the terminal reads kitty images from this host's shared memory:
 /// asked to load an object we publish, it answers `OK` or an error.
+#[cfg(unix)]
 fn reads_shared_memory() -> bool {
     let Ok(name) = super::shm::publish(&wire::PIXEL, std::time::Instant::now()) else {
         return false;

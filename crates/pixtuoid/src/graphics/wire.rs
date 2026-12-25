@@ -2,7 +2,6 @@
 //! for the terminal's answer, and tmux's passthrough, which kitty's images
 //! ride too.
 
-#[cfg(unix)]
 use super::CellSize;
 
 /// How an escape reaches the terminal: as written, or inside tmux's
@@ -35,11 +34,9 @@ impl Passthrough {
 }
 
 /// The 1x1 RGB image a [`Question::Kitty`] loads.
-#[cfg(unix)]
 pub(crate) const PIXEL: [u8; 3] = [0; 3];
 
 /// One question the probe asks, each answered by a reply of its own.
-#[cfg(unix)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Question<'a> {
     /// kitty's query action: load [`PIXEL`] as image `id` without storing it,
@@ -59,7 +56,6 @@ pub(crate) enum Question<'a> {
 /// request every terminal answers (`CSI 5 n`,
 /// <https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h3-Functions-using-CSI-_-ordered-by-the-final-character_s_>),
 /// whose reply ends the answer.
-#[cfg(unix)]
 pub(crate) fn ask(questions: &[Question<'_>], passthrough: Passthrough) -> String {
     use std::fmt::Write as _;
     let Passthrough { open, esc, close } = passthrough;
@@ -90,7 +86,6 @@ pub(crate) fn ask(questions: &[Question<'_>], passthrough: Passthrough) -> Strin
 }
 
 /// What the terminal answered, as far as the [`Question`]s go.
-#[cfg(unix)]
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Answer {
     /// The kitty query answered `OK`.
@@ -104,7 +99,6 @@ pub(crate) struct Answer {
 /// Where the [`Reader`] is in an escape sequence: the DEC parser's states
 /// (<https://vt100.net/emu/dec_ansi_parser>), except that an APC's text is kept, since
 /// kitty answers in one.
-#[cfg(unix)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum State {
     Ground,
@@ -115,13 +109,11 @@ enum State {
     ApcEscape,
 }
 
-#[cfg(unix)]
 const ESC: u8 = 0x1b;
 
 /// Reads the terminal's answer a chunk at a time, keeping what it says about
 /// the [`Question`]s and skipping the rest: replies to nothing asked, and
 /// whatever the user types meanwhile.
-#[cfg(unix)]
 pub(crate) struct Reader {
     kitty_id: u32,
     state: State,
@@ -131,7 +123,6 @@ pub(crate) struct Reader {
     ended: bool,
 }
 
-#[cfg(unix)]
 impl Reader {
     /// A reader whose kitty answer is image `kitty_id`'s.
     pub(crate) fn new(kitty_id: u32) -> Self {
@@ -238,17 +229,15 @@ impl Reader {
     }
 }
 
-#[cfg(unix)]
 fn params(seq: &[u8]) -> impl Iterator<Item = &[u8]> {
     seq.split(|&b| b == b';')
 }
 
-#[cfg(unix)]
 fn number<T: std::str::FromStr>(digits: &[u8]) -> Option<T> {
     std::str::from_utf8(digits).ok()?.parse().ok()
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
