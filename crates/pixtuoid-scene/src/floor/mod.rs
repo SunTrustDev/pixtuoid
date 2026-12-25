@@ -788,18 +788,26 @@ pub(crate) fn step_floor(
         frame.new_coffee_carriers.iter().copied(),
         world.now,
     );
-    fctx.off_beat = frame
-        .poses
-        .values()
-        .flatten()
-        .any(|pose| matches!(pose, crate::pose::Pose::Walking { .. }))
+    let roll = crate::neon_sign::next_roll(
+        crate::tally::scene_stats(world.scene.scene()),
+        world.conditions.motion,
+        world.now,
+    );
+    let rolling = roll.as_ref().is_some_and(|roll| roll.contains(&world.now));
+    fctx.off_beat = rolling
+        || frame
+            .poses
+            .values()
+            .flatten()
+            .any(|pose| matches!(pose, crate::pose::Pose::Walking { .. }))
         || fctx.creatures.values().any(|w| w.walks_at(world.now))
         || fctx.neon.fading(world.now)
         || fctx.vacancy_dim.easing()
         || offline_dim.easing()
         || frame.desks.iter().any(|desk| desk.sheet_fall.is_some())
         || frame.pet.as_ref().is_some_and(|pet| pet.hearts_rise);
-    fctx.next_change = frame.next_change;
+    let rolls_at = roll.filter(|_| !rolling).map(|roll| roll.start);
+    fctx.next_change = frame.next_change.into_iter().chain(rolls_at).min();
     Some(SteppedFloor { layout, frame })
 }
 

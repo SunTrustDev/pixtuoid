@@ -334,23 +334,42 @@ fn board_persona_segments(mood: OfficeMood, pick: u64, lit: bool) -> Option<Vec<
 /// L2 alternates in equal halves — tally, persona, tally, … — each HOLDING and
 /// then rolling into the next so the roll ends exactly on the hand-over. An even
 /// half is the tally, so a frame on gen-media's hour grid opens on it
-/// (`no_committed_frame_catches_l2_mid_roll`).
+/// (`no_committed_frame_catches_l2_mid_roll`). In loop time: a slower motion
+/// holds each line longer, and rolls as fast.
 const FLAP_HALF_MS: u64 = 4_000;
 const _: () = assert!(crate::anim::HOUR_MS.is_multiple_of(2 * FLAP_HALF_MS));
-/// A column's flap lands this long into a roll, plus [`FLAP_SETTLE_STEP_MS`] per
-/// column to its left — so a roll settles left to right.
-const FLAP_SETTLE_BASE_MS: u64 = 140;
-const FLAP_SETTLE_STEP_MS: u64 = 24;
+/// How long one column spins before it lands.
+const FLAP_SPIN_MS: u64 = 180;
+/// How long after its left neighbour a column starts to spin: a roll crosses the
+/// line as a wave a few columns wide, the old text ahead of it and the new behind.
+const FLAP_STEP_MS: u64 = 24;
 /// How long one drum glyph shows.
 const FLAP_TICK_MS: u64 = 60;
-/// The flap drum, in rolling order. ASCII, so a rolling line keeps the 1-col
-/// vocabulary [`board_mood_segments`] depends on. Only text rolls: an icon's
-/// column switches when it lands.
-const FLAP_DRUM: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#%&*+=<>/?";
+
+/// The glyph `flips` before `target` on its drum: a letter's is the alphabet in
+/// its own case, a digit's the digits, so a rolling line stays in the text's own
+/// look and in one cell per char. `None` for anything else, which switches as it
+/// lands, as an icon does.
+fn drum_glyph(target: char, flips: u64) -> Option<char> {
+    let (first, len) = match target {
+        'a'..='z' => (b'a', 26),
+        'A'..='Z' => (b'A', 26),
+        '0'..='9' => (b'0', 10),
+        _ => return None,
+    };
+    let home = u64::from(target as u8 - first);
+    let at = (home + len - flips % len) % len;
+    Some(char::from(first + at as u8))
+}
+
+/// When column `col` starts to spin, in ms from the roll's start.
+fn flap_start_ms(col: usize) -> u64 {
+    col as u64 * FLAP_STEP_MS
+}
 
 /// When column `col` lands, in ms from the roll's start.
 fn flap_settle_ms(col: usize) -> u64 {
-    FLAP_SETTLE_BASE_MS + col as u64 * FLAP_SETTLE_STEP_MS
+    flap_start_ms(col) + FLAP_SPIN_MS
 }
 
 /// How long a `cols`-wide roll takes: until its LAST column lands.
@@ -387,7 +406,6 @@ fn flap_roll(
     to: &[(Flap, BoardTone)],
     since_ms: u64,
 ) -> Vec<BoardSegment> {
-    let drum_len = FLAP_DRUM.len() as u64;
     let blank = |c: (Flap, BoardTone)| c.0 == BLANK.0;
     let mut cells: Vec<(Flap, BoardTone)> = (0..from.len().max(to.len()))
         .map(|col| {
@@ -405,14 +423,11 @@ fn flap_roll(
             let (Flap::Char(target), Flap::Char(_)) = (new.0, old.0) else {
                 return old;
             };
-            // A glyph the drum lacks (punctuation) rolls in from a per-column spot.
-            let home = FLAP_DRUM
-                .iter()
-                .position(|&b| b as char == target.to_ascii_uppercase())
-                .map_or(col as u64 % drum_len, |i| i as u64);
+            if since_ms < flap_start_ms(col) {
+                return old;
+            }
             let flips_left = (settle - since_ms).div_ceil(FLAP_TICK_MS);
-            let idx = (home + drum_len - flips_left % drum_len) % drum_len;
-            (Flap::Char(FLAP_DRUM[idx as usize] as char), BoardTone::Dim)
+            drum_glyph(target, flips_left).map_or(old, |ch| (Flap::Char(ch), BoardTone::Dim))
         })
         .collect();
     while cells.last().is_some_and(|&c| blank(c)) {
@@ -435,31 +450,73 @@ fn flap_roll(
     segs
 }
 
-/// L2 at `now_ms` — see [`FLAP_HALF_MS`] for the timeline.
-fn board_mood_at(counts: StateCounts, now_ms: u64) -> Vec<BoardSegment> {
-    let lit = lamp_lit(now_ms);
-    let tally = board_mood_segments(counts, lit);
-    let half = now_ms / FLAP_HALF_MS;
-    let Some(persona) = board_persona_segments(OfficeMood::of(counts), half / 2, lit) else {
-        return tally;
+/// L2's two lines around a hand-over, and the roll between them in wall ms.
+struct HandOver {
+    showing: Vec<BoardSegment>,
+    next: Vec<BoardSegment>,
+    roll: std::ops::Range<u64>,
+}
+
+impl HandOver {
+    /// The one the half at `wall_ms` ends in — see [`FLAP_HALF_MS`] for the
+    /// timeline, stretched to `pace` wall ms per ms of loop time. `None` where L2
+    /// stays on the tally.
+    ///
+    /// The roll reads the wall clock, not the motion's beat: a slow beat's few
+    /// steps would hold each drum glyph long enough to read as garbled text.
+    fn at(counts: StateCounts, lit: bool, wall_ms: u64, pace: u64) -> Option<Self> {
+        let half_ms = FLAP_HALF_MS * pace;
+        let half = wall_ms / half_ms;
+        let tally = board_mood_segments(counts, lit);
+        let persona = board_persona_segments(OfficeMood::of(counts), half / 2, lit)?;
+        let (showing, next) = if half.is_multiple_of(2) {
+            (tally, persona)
+        } else {
+            (persona, tally)
+        };
+        let end = (half + 1) * half_ms;
+        let cols = usize::max(segs_cells(&showing), segs_cells(&next));
+        Some(Self {
+            showing,
+            next,
+            roll: end - flap_roll_ms(cols)..end,
+        })
+    }
+}
+
+/// L2 at `wall_ms`, its requires-action lamp `lit`: [`HandOver::at`].
+fn board_mood_at(counts: StateCounts, lit: bool, wall_ms: u64, pace: u64) -> Vec<BoardSegment> {
+    let Some(HandOver {
+        showing,
+        next,
+        roll,
+    }) = HandOver::at(counts, lit, wall_ms, pace)
+    else {
+        return board_mood_segments(counts, lit);
     };
-    let (showing, next) = if half.is_multiple_of(2) {
-        (tally, persona)
-    } else {
-        (persona, tally)
-    };
-    let roll_ms = flap_roll_ms(usize::max(segs_cells(&showing), segs_cells(&next)));
-    match (now_ms % FLAP_HALF_MS + roll_ms).checked_sub(FLAP_HALF_MS) {
+    match wall_ms.checked_sub(roll.start) {
         Some(since_ms) => flap_roll(&flap_cells(&showing), &flap_cells(&next), since_ms),
         None => showing,
     }
+}
+
+/// When the sign over `counts` next changes between `motion`'s beats: the roll
+/// `now` is in, else the next one; `None` where L2 never rolls.
+pub(crate) fn next_roll(
+    counts: StateCounts,
+    motion: crate::anim::Motion,
+    now: SystemTime,
+) -> Option<std::ops::Range<SystemTime>> {
+    let at = |ms| SystemTime::UNIX_EPOCH + std::time::Duration::from_millis(ms);
+    let roll = HandOver::at(counts, true, crate::anim::epoch_ms(now), motion.pace()?)?.roll;
+    Some(at(roll.start)..at(roll.end))
 }
 
 /// Assemble the whole board model. `of_floors` is the drawn floor's `FloorPlace::of_floors`,
 /// `(floor, floors)` counted from 1, `None` drawing none; `headline` is the day's count in
 /// words, which yields first when the row can't hold it; `gateway` is the
 /// [`gateway_rollup`](crate::tally::gateway_rollup), where `None` suppresses the
-/// chip; `now` on `motion`'s beat drives L2's flap. The context separators (`"  "`)
+/// chip; `now` under `motion` drives L2's flap. The context separators (`"  "`)
 /// are baked into each following segment so painters just concatenate.
 pub fn build_board(
     counts: StateCounts,
@@ -496,10 +553,15 @@ pub fn build_board(
         });
     context.extend(headline);
     context.extend(chip);
+    let lit = lamp_lit(motion.beat(now).ms());
+    let mood = match motion.pace() {
+        Some(pace) => board_mood_at(counts, lit, crate::anim::epoch_ms(now), pace),
+        None => board_mood_segments(counts, lit),
+    };
     BoardModel {
         brand: BoardSegment::new(BOARD_BRAND, BoardTone::Brand),
         star: board_star(),
-        mood: board_mood_at(counts, motion.beat(now).ms()),
+        mood,
         context,
     }
 }
@@ -659,6 +721,59 @@ mod tests {
         flap_roll_ms(tally.max(persona))
     }
 
+    /// L2 at `ms` under full motion.
+    fn board_mood_at(c: StateCounts, ms: u64) -> Vec<BoardSegment> {
+        super::board_mood_at(c, lamp_lit(ms), ms, 1)
+    }
+
+    /// Calm holds each line longer than full, and rolls between them as fast:
+    /// drum glyphs never linger.
+    #[test]
+    fn calm_rolls_as_fast_as_full() {
+        let c = counts(3, 0, 3);
+        let lines: Vec<String> = std::iter::once(mood_text(c))
+            .chain((0..PERSONA_RUNNING_MANY.len() as u64).map(|pick| {
+                text_of(&board_persona_segments(OfficeMood::of(c), pick, true).expect("fits"))
+            }))
+            .collect();
+        let longest_roll = |motion: Motion| {
+            const STEP_MS: u64 = 10;
+            let (mut longest, mut rolling) = (0, 0);
+            for ms in (0..60_000).step_by(STEP_MS as usize) {
+                let now = SystemTime::UNIX_EPOCH + std::time::Duration::from_millis(ms);
+                let shown = text_of(&build_board(c, 0, None, None, None, motion, now).mood);
+                rolling = if lines.contains(&shown) {
+                    0
+                } else {
+                    rolling + STEP_MS
+                };
+                longest = longest.max(rolling);
+            }
+            longest
+        };
+        let calm = longest_roll(Motion::Calm);
+        assert!(calm > 0, "calm still rolls");
+        assert!(calm < 1_000, "{calm}ms");
+        assert!(calm <= longest_roll(Motion::Full));
+    }
+
+    /// A roll touches a few columns at a time: ahead of them the old line still
+    /// reads, behind them the new one.
+    #[test]
+    fn a_roll_is_a_narrow_wave() {
+        let c = counts(4, 2, 6);
+        let most = (FLAP_SPIN_MS.div_ceil(FLAP_STEP_MS)) as usize;
+        for since in 0..roll_ms(c) {
+            let spinning: usize = board_mood_at(c, FLAP_HALF_MS - roll_ms(c) + since)
+                .iter()
+                .filter(|s| s.tone == BoardTone::Dim)
+                .flat_map(|s| s.text().chars())
+                .filter(char::is_ascii_alphanumeric)
+                .count();
+            assert!(spinning <= most, "{spinning} columns at {since}ms");
+        }
+    }
+
     /// The capture instants `scripts/media.json` NAMES, in ms past the hour grid
     /// gen-media's clocks sit on: a still's own hour, a clip's `poster` second, a
     /// wasm still's `t0_ms + advance_ms`. Read from the manifest so a new poster
@@ -791,11 +906,13 @@ mod tests {
             settled > 0 && settled < persona.chars().count(),
             "mid-roll the LEFT has landed and the right has not: {settled}"
         );
-        let first_rolling = cells[settled];
-        assert_eq!(first_rolling.1, BoardTone::Dim, "a rolling flap is dim");
+        let rolling = cells[settled..]
+            .iter()
+            .find(|(_, tone)| *tone == BoardTone::Dim)
+            .expect("a rolling flap is dim");
         assert!(
-            FLAP_DRUM.contains(&(first_rolling.0 as u8)),
-            "a rolling flap shows a drum glyph: {first_rolling:?}"
+            rolling.0.is_ascii_alphanumeric() || rolling.0 == ' ',
+            "a rolling flap shows a drum glyph: {rolling:?}"
         );
         for ms in (0..2 * FLAP_HALF_MS).step_by(FLAP_TICK_MS as usize / 2) {
             let w = text_of(&board_mood_at(c, ms)).chars().count();
@@ -820,11 +937,11 @@ mod tests {
             .chars()
             .nth(col)
             .expect("the column exists mid-roll");
-        let home = FLAP_DRUM
-            .iter()
-            .position(|&b| b as char == target.to_ascii_uppercase())
-            .expect("letters are on the drum");
-        let predecessor = FLAP_DRUM[(home + FLAP_DRUM.len() - 1) % FLAP_DRUM.len()] as char;
+        let predecessor = match target {
+            'a' => 'z',
+            'A' => 'Z',
+            letter => char::from(letter as u8 - 1),
+        };
         assert_eq!(shown, predecessor, "{target:?} lands after {predecessor:?}");
     }
 

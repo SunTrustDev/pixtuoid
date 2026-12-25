@@ -632,8 +632,8 @@ impl OfficeSession {
     }
 
     /// Whether the floor showing's last frame changes between beats: someone
-    /// walks, the sign's, the room's or the frame's light is mid-fade, a token
-    /// sheet falls or a petted pet's hearts rise. Otherwise its frame holds per beat
+    /// walks, the sign's text rolls, its, the room's or the frame's light is
+    /// mid-fade, a token sheet falls or a petted pet's hearts rise. Otherwise its frame holds per beat
     /// (`both_painters_paint_one_frame_per_beat`) but for a change its floor
     /// scheduled, so [`Self::until_next_paint`] waits for the sooner of the two
     /// only while this is false.
