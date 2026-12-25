@@ -16,6 +16,8 @@
 
 use pixtuoid_core::AgentSlot;
 use pixtuoid_core::source::registry;
+#[cfg(feature = "web")]
+use pixtuoid_core::{AgentId, SceneState};
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -23,6 +25,7 @@ mod linux;
 pub(crate) use linux::detect_channel;
 #[cfg(target_os = "macos")]
 mod macos;
+mod orca;
 #[cfg(windows)]
 mod windows;
 
@@ -42,6 +45,10 @@ pub(crate) trait ProcessTable {
     /// means "same incarnation"; mock tables override it.
     fn start_time(&self, pid: i32) -> Option<u64> {
         pixtuoid_core::source::pid_start_marker(pid)
+    }
+    /// The Orca pane `pid` runs in; `None` anywhere else.
+    fn pane(&self, _pid: i32) -> Option<orca::Pane> {
+        None
     }
 }
 
@@ -129,28 +136,73 @@ pub(crate) fn resolve_pid(
 /// The painter-agnostic focus dispatch: ANY painter's trigger resolves + walks +
 /// activates through this ONE entry with the real OS table.
 pub(crate) fn focus_slot(slot: &AgentSlot) {
-    focus_agent(slot, &FocusPaths::from_env(), &OsProcessTable, activate_os);
+    // Off macOS on a thread of its own: Orca's CLI takes a moment, which a
+    // painter's loop must not wait out.
+    if cfg!(target_os = "macos") {
+        focus_agent(slot, &FocusPaths::from_env(), &OsProcessTable, activate_os);
+        return;
+    }
+    let slot = slot.clone();
+    std::thread::spawn(move || {
+        focus_agent(&slot, &FocusPaths::from_env(), &OsProcessTable, activate_os)
+    });
+}
+
+/// Focus the terminal of `id` in `office`, or of the nearest lead above it that
+/// has one: a subagent often runs inside its lead's process. Whether one was
+/// brought forward. It blocks on the OS.
+#[cfg(feature = "web")]
+pub(crate) fn focus_or_lead(office: &SceneState, id: AgentId) -> bool {
+    let (paths, table) = (FocusPaths::from_env(), OsProcessTable);
+    let mut seen = std::collections::HashSet::new();
+    let mut next = Some(id);
+    while let Some(slot) = next.and_then(|id| office.agents.get(&id)) {
+        if !seen.insert(slot.agent_id) {
+            break;
+        }
+        if resolve_pid(slot, &paths, &table).is_some() {
+            return focus_agent(slot, &paths, &table, activate_os);
+        }
+        next = slot.parent_id;
+    }
+    false
 }
 
 /// The ONE caller of the per-OS glue. `activate` is injected so dispatch tests
-/// never touch the OS; production passes [`activate_os`].
+/// never touch the OS; production passes [`activate_os`]. Whether a window came
+/// forward.
 pub(crate) fn focus_agent(
     slot: &AgentSlot,
     paths: &FocusPaths,
     table: &impl ProcessTable,
     activate: impl FnOnce(i32) -> bool,
-) {
+) -> bool {
     let Some(pid) = resolve_pid(slot, paths, table) else {
         tracing::debug!(agent = ?&*slot.label, "focus: no pid resolved");
-        return;
+        return false;
     };
-    let Some(app_pid) = ancestor_walk(table, pid) else {
+    let mut app_pid = ancestor_walk(table, pid);
+    // A terminal opened from an Orca pane inherits the pane's name, so another
+    // app's window above the agent outranks it.
+    if let Some(pane) = table.pane(pid)
+        && let Some(window) = orca::window_pid()
+        && app_pid.is_none_or(|app| app == window)
+    {
+        if !orca::show(&pane) {
+            tracing::debug!(agent = ?&*slot.label, pane = ?pane, "focus: Orca showed no such pane");
+            return false;
+        }
+        app_pid = Some(window);
+    }
+    let Some(app_pid) = app_pid else {
         tracing::debug!(agent = ?&*slot.label, pid, "focus: no focusable ancestor");
-        return;
+        return false;
     };
-    if !activate(app_pid) {
+    let raised = activate(app_pid);
+    if !raised {
         tracing::debug!(agent = ?&*slot.label, app_pid, "focus: activation declined");
     }
+    raised
 }
 
 #[cfg(target_os = "linux")]

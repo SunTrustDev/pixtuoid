@@ -182,6 +182,10 @@ windows-sys = { workspace = true, features = [
     # focus/windows.rs: Toolhelp32 ancestor walk + EnumWindows/SetForegroundWindow
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_UI_WindowsAndMessaging",
+    # focus/windows.rs: another process's environment, for its Orca pane
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Kernel",
+    "Wdk_System_Threading",
     # term/console.rs: the console modes and input records of a terminal query
     "Win32_System_Console",
     # focus/windows.rs: AttachThreadInput + GetCurrentThreadId, the foreground-lock retry

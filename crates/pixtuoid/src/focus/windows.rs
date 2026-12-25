@@ -55,6 +55,98 @@ impl ProcessTable for OsProcessTable {
     fn focusable(&self, pid: i32) -> bool {
         top_level_window_of(pid).is_some()
     }
+
+    fn pane(&self, pid: i32) -> Option<super::orca::Pane> {
+        let vars = environment(pid)?;
+        super::orca::Pane::from_env(vars.split('\0'))
+    }
+}
+
+/// `pid`'s environment as its `NAME=value` pairs, each ended by a NUL, read out
+/// of its own memory: Windows has no call for another process's
+/// (<https://learn.microsoft.com/en-us/windows/win32/api/winternl/ns-winternl-peb>).
+/// `None` for a process of another user, or a 32-bit one.
+#[cfg(target_pointer_width = "64")]
+fn environment(pid: i32) -> Option<String> {
+    use windows_sys::Wdk::System::Threading::{NtQueryInformationProcess, ProcessBasicInformation};
+    use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_BASIC_INFORMATION, PROCESS_QUERY_INFORMATION, PROCESS_VM_READ,
+    };
+
+    /// `PEB.ProcessParameters`, and in it `Environment` and `EnvironmentSize`,
+    /// on 64-bit Windows, as `ntdll`'s public symbols lay them out.
+    const PARAMETERS: usize = 0x20;
+    const ENVIRONMENT: usize = 0x80;
+    const ENVIRONMENT_SIZE: usize = 0x3f0;
+    /// Past any real environment: the size is another process's to say.
+    const MAX_BYTES: usize = 1 << 20;
+
+    struct Process(windows_sys::Win32::Foundation::HANDLE);
+    impl Drop for Process {
+        fn drop(&mut self) {
+            // SAFETY: the handle `OpenProcess` gave, closed once.
+            unsafe { CloseHandle(self.0) };
+        }
+    }
+    impl Process {
+        fn read(&self, at: usize, into: &mut [u8]) -> Option<()> {
+            let mut read = 0;
+            // SAFETY: a live handle, and a buffer as long as it says; the call
+            // fails on an address the process hasn't mapped.
+            let ok = unsafe {
+                ReadProcessMemory(
+                    self.0,
+                    at as *const _,
+                    into.as_mut_ptr().cast(),
+                    into.len(),
+                    &mut read,
+                )
+            };
+            (ok != 0 && read == into.len()).then_some(())
+        }
+
+        fn word(&self, at: usize) -> Option<usize> {
+            let mut word = [0; size_of::<usize>()];
+            self.read(at, &mut word)?;
+            Some(usize::from_ne_bytes(word)).filter(|&word| word != 0)
+        }
+    }
+
+    let access = PROCESS_QUERY_INFORMATION | PROCESS_VM_READ;
+    // SAFETY: takes no pointer; a refusal is the null checked next.
+    let handle = unsafe { OpenProcess(access, FALSE, u32::try_from(pid).ok()?) };
+    if handle.is_null() {
+        return None;
+    }
+    let process = Process(handle);
+    let mut basic = PROCESS_BASIC_INFORMATION::default();
+    // SAFETY: a live handle, and an out-struct of the size passed.
+    let status = unsafe {
+        NtQueryInformationProcess(
+            process.0,
+            ProcessBasicInformation,
+            (&raw mut basic).cast(),
+            size_of::<PROCESS_BASIC_INFORMATION>() as u32,
+            std::ptr::null_mut(),
+        )
+    };
+    if status != 0 {
+        return None;
+    }
+    let parameters = process.word(basic.PebBaseAddress as usize + PARAMETERS)?;
+    let block = process.word(parameters + ENVIRONMENT)?;
+    let size = process.word(parameters + ENVIRONMENT_SIZE)?.min(MAX_BYTES);
+    let mut bytes = vec![0; size];
+    process.read(block, &mut bytes)?;
+    let (units, _) = bytes.as_chunks::<2>();
+    let units: Vec<u16> = units.iter().map(|&unit| u16::from_ne_bytes(unit)).collect();
+    Some(String::from_utf16_lossy(&units))
+}
+
+#[cfg(not(target_pointer_width = "64"))]
+fn environment(_pid: i32) -> Option<String> {
+    None
 }
 
 /// The first visible top-level window owned by `pid`, via `EnumWindows`.
