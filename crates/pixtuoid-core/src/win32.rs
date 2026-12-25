@@ -20,6 +20,67 @@ pub(crate) fn nul_terminated(s: &OsStr) -> Vec<u16> {
     s.encode_wide().chain(Some(0)).collect()
 }
 
+/// The pid of a process that holds `file` open, as the Restart Manager answers
+/// an installer (<https://learn.microsoft.com/en-us/windows/win32/rstmgr/about-restart-manager>);
+/// `None` where none does, or it can't say.
+#[cfg(feature = "native")]
+pub(crate) fn holder_of(file: &std::path::Path) -> Option<i32> {
+    use windows_sys::Win32::Foundation::{ERROR_MORE_DATA, ERROR_SUCCESS};
+    use windows_sys::Win32::System::RestartManager::{
+        CCH_RM_SESSION_KEY, RM_PROCESS_INFO, RmEndSession, RmGetList, RmRegisterResources,
+        RmStartSession,
+    };
+
+    struct Session(u32);
+    impl Drop for Session {
+        fn drop(&mut self) {
+            // SAFETY: the handle `RmStartSession` gave, ended once.
+            unsafe { RmEndSession(self.0) };
+        }
+    }
+
+    let mut handle = 0;
+    let mut key = [0u16; CCH_RM_SESSION_KEY as usize + 1];
+    // SAFETY: an out-parameter, and a key buffer of the length it documents.
+    if unsafe { RmStartSession(&mut handle, 0, key.as_mut_ptr()) } != ERROR_SUCCESS {
+        return None;
+    }
+    let session = Session(handle);
+    let name = nul_terminated(file.as_os_str());
+    // SAFETY: one NUL-terminated name, alive for the call, and no other resource.
+    let registered = unsafe {
+        RmRegisterResources(
+            session.0,
+            1,
+            &name.as_ptr(),
+            0,
+            std::ptr::null(),
+            0,
+            std::ptr::null(),
+        )
+    };
+    if registered != ERROR_SUCCESS {
+        return None;
+    }
+    let (mut needed, mut count, mut reasons) = (0, 1, 0);
+    let mut holder = RM_PROCESS_INFO::default();
+    // SAFETY: room for the one entry `count` says; the rest are out-parameters.
+    let listed = unsafe {
+        RmGetList(
+            session.0,
+            &mut needed,
+            &mut count,
+            &mut holder,
+            &mut reasons,
+        )
+    };
+    // More holders than one is still a holder.
+    let one = matches!(listed, ERROR_SUCCESS | ERROR_MORE_DATA) && count > 0;
+    one.then(|| i32::try_from(holder.Process.dwProcessId).ok())
+        .flatten()
+        .filter(|&pid| pid > 0)
+}
+
 /// `process`'s token information of `class`, `u64`-backed so a SID pointer in it
 /// is aligned. The buffer owns that SID.
 ///

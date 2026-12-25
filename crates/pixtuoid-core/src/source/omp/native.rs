@@ -270,8 +270,21 @@ fn probe_paths() -> std::result::Result<Vec<PathBuf>, &'static str> {
 /// The live session's pid, keyed by the `omp_id_from_path` stem CHAIN (the
 /// slot's `session_id`, so a nested subagent resolves its OWN pid — which is
 /// the parent's, since omp subagents run in-process and inherit the fd).
+#[cfg(not(windows))]
 fn pid_for_session(sessions_root: &Path, session_id: &str) -> Option<i32> {
     live_omp_session_ids(sessions_root)?.focus_pid(session_id)
+}
+
+/// [`pid_for_session`] on Windows, which lists no process's open files but says
+/// who holds a given one: the session's transcript, in whichever project's
+/// folder has it.
+#[cfg(windows)]
+fn pid_for_session(sessions_root: &Path, session_id: &str) -> Option<i32> {
+    std::fs::read_dir(sessions_root)
+        .ok()?
+        .filter_map(|project| Some(project.ok()?.path().join(format!("{session_id}.jsonl"))))
+        .filter(|transcript| transcript.is_file())
+        .find_map(|transcript| crate::win32::holder_of(&transcript))
 }
 
 #[cfg(test)]
@@ -365,6 +378,26 @@ mod tests {
     #[test]
     fn pid_for_session_misses_on_unknown_session() {
         let root = tempfile::tempdir().unwrap();
+        assert_eq!(pid_for_session(root.path(), "any-session"), None);
+    }
+
+    /// The process with the transcript open is the session's, a subagent's too,
+    /// and one nobody holds has none.
+    #[cfg(windows)]
+    #[test]
+    fn pid_for_session_is_the_process_holding_its_transcript() {
+        let root = tempfile::tempdir().unwrap();
+        let project = root.path().join("-dev-proj");
+        std::fs::create_dir_all(project.join(STEM)).unwrap();
+        let session = project.join(format!("{STEM}.jsonl"));
+        let child = project.join(STEM).join("Alpha.jsonl");
+        let held = [&session, &child].map(|path| std::fs::File::create(path).unwrap());
+        let me = i32::try_from(std::process::id()).unwrap();
+        let id = |path: &Path| omp_id_from_path(path);
+        assert_eq!(pid_for_session(root.path(), &id(&session)), Some(me));
+        assert_eq!(pid_for_session(root.path(), &id(&child)), Some(me));
+        drop(held);
+        assert_eq!(pid_for_session(root.path(), &id(&session)), None);
         assert_eq!(pid_for_session(root.path(), "any-session"), None);
     }
 }
