@@ -1,0 +1,45 @@
+{
+  "manifestVersion": 2,
+  "id": "pixtuoid",
+  "name": "Pixtuoid",
+  "version": "0.1.0",
+  "description": "Your agents as a pixel-art office in the sidebar, with a count of who is working and who waits for you in the status bar.",
+  "license": "MIT",
+  "icon": "icon.png",
+  "engines": {
+    "orca": ">=1.4.248"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "office",
+        "title": "Office",
+        "icon": "bot",
+        "entry": "panel/index.html"
+      }
+    ],
+    "commands": [
+      {
+        "id": "pixtuoid.open",
+        "title": "Pixtuoid: Show the office"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "agents",
+        "text": "Office",
+        "icon": "bot",
+        "tooltip": "pixtuoid is starting…",
+        "command": "pixtuoid.open"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "storage:own"
+    }
+  ]
+}

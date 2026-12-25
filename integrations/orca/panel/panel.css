@@ -1,0 +1,72 @@
+/* Over app.css: the floor list stands under the office, in Orca's own colours. Its
+   height is fixed, since a taller office seats more agents to a floor, which
+   would shorten a list that fitted its rows, and so on. */
+body {
+  --list: 148px;
+  background: var(--orca-background);
+  color: var(--orca-foreground);
+  font-family: var(--orca-font-sans);
+}
+
+#stage {
+  bottom: var(--list);
+}
+
+#status {
+  top: calc((100% - var(--list)) / 2);
+  border-radius: var(--orca-radius);
+  background: var(--orca-popover);
+  color: var(--orca-popover-foreground);
+}
+
+#tip {
+  font-family: var(--orca-font-mono);
+}
+
+#directory,
+#directory[hidden] {
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: block;
+  box-sizing: border-box;
+  max-width: none;
+  height: var(--list);
+  max-height: none;
+  padding: 6px;
+  border-top: 1px solid var(--orca-border);
+  background: var(--orca-background);
+}
+
+#directory button {
+  width: 100%;
+  border-radius: calc(var(--orca-radius) - 2px);
+}
+
+#directory button:hover,
+#directory button[aria-current] {
+  background: var(--orca-accent);
+}
+
+#directory .number,
+#directory .count {
+  color: var(--orca-muted-foreground);
+}
+
+#directory .project::before {
+  border-radius: 2px;
+}
+
+html.light #directory .waiting {
+  color: #a85b00;
+}
+
+#bar {
+  right: 6px;
+  bottom: calc(var(--list) + 6px);
+}
+
+/* The panel can't fill the screen. */
+#full {
+  display: none;
+}
