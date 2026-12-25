@@ -15,6 +15,9 @@ const FRAME_MS = 1000 / 30;
 /** How many layout units tall each zoom step frames: more units, more desks. */
 const FRAMINGS = [80, 100, 130, 170, 220, 280];
 const DEFAULT_ZOOM = 2;
+/** The least width a step frames, as a share of its height: a tall sidebar still
+ * holds two desks side by side. */
+const MIN_ASPECT = 0.6;
 
 let office;
 let memory;
@@ -28,7 +31,15 @@ function layOut() {
   const dpr = window.devicePixelRatio || 1;
   const pxW = Math.max(1, Math.round(stage.clientWidth * dpr));
   const pxH = Math.max(1, Math.round(stage.clientHeight * dpr));
-  const [w, h, perUnit] = office.fit(pxW, pxH, FRAMINGS[zoom]);
+  const least = FRAMINGS[zoom] * MIN_ASPECT;
+  let framing = FRAMINGS[zoom];
+  let fit = office.fit(pxW, pxH, framing);
+  // The engine rounds to whole art pixels, so ask for more until it gives way.
+  while (fit[0] < least && framing < pxH) {
+    framing = Math.ceil(framing * 1.2);
+    fit = office.fit(pxW, pxH, framing);
+  }
+  const [w, h, perUnit] = fit;
   units = { w, h, css: perUnit / dpr };
   canvas.width = w * office.scale();
   canvas.height = h * office.scale();
@@ -167,19 +178,21 @@ function zoomBy(step) {
 }
 
 let hush;
-/** Say `text` for a moment. */
-function say(text) {
+/** Say `text` for `ms`. */
+function say(text, ms = 2500) {
   status.textContent = text;
   clearTimeout(hush);
   hush = setTimeout(() => {
     hush = undefined;
     status.textContent = "";
-  }, 2500);
+  }, ms);
 }
 
 async function openTerminal(id) {
+  say("Opening the terminal…", 30_000);
   try {
-    if (!(await focus(id))) say("No terminal found for this agent");
+    if (await focus(id)) say("", 0);
+    else say("No terminal found for this agent");
   } catch {
     say("The office is offline");
   }
