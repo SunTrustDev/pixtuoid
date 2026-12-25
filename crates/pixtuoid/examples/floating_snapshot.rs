@@ -91,6 +91,7 @@ fn populate_demo_agents(scene: &mut SceneState, now: SystemTime, n: usize) {
                 tool_call_count: 0,
                 running_ms: 0,
                 unknown_cwd: false,
+                project: None,
                 parent_id: None,
                 pid: None,
                 model: None,

@@ -17,8 +17,10 @@ mod requests;
 mod scope;
 mod turn_key;
 mod turns;
+mod zones;
 pub use scope::ScopeTree;
 pub use turn_key::TurnKey;
+pub use zones::{FloorPod, POD_DESKS, ZONE_HUES, Zone};
 
 /// Maximum number of office floors a `SceneState` tracks.
 pub const MAX_FLOORS: usize = 10;
@@ -361,6 +363,15 @@ pub struct AgentSlot {
     pub running_ms: u64,
     /// Whether `cwd` is a placeholder rather than a real working directory.
     pub unknown_cwd: bool,
+    /// The project it works on, by name, where its host tells
+    /// ([`Reducer::by_project`](reducer::Reducer::by_project)); such agents are
+    /// seated by project, any other at the first free desk.
+    #[serde(
+        with = "opt_arc_str_serde",
+        skip_serializing_if = "Option::is_none",
+        default
+    )]
+    pub project: Option<Arc<str>>,
     /// The dispatching parent, for a subagent slot (`None` for a top-level session).
     pub parent_id: Option<AgentId>,
     /// The agent process's pid + recycle marker — the focus-jump channel for
@@ -647,6 +658,9 @@ pub struct SceneState {
     /// so a desk past its floor's capacity can't outlive
     /// [`Self::set_capacities`].
     floor_capacities: [usize; MAX_FLOORS],
+    /// The desks each project holds, kept from one seating to the next.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    zones: Vec<Zone>,
     /// Daemon-style sources rendered as wandering mascots, keyed source →
     /// instance so instance A's stop/expiry can't touch instance B. Empty for
     /// an all-agent scene.
@@ -792,6 +806,7 @@ impl SceneState {
         Self {
             agents: BTreeMap::new(),
             floor_capacities,
+            zones: Vec::new(),
             daemons: DaemonRoster::default(),
             today: None,
         }
@@ -822,16 +837,21 @@ impl SceneState {
 
     /// Take `capacities`, unseating whoever holds a desk they no longer have.
     pub(crate) fn take_capacities(&mut self, capacities: [usize; MAX_FLOORS]) {
+        let changed = self.floor_capacities != capacities;
         self.floor_capacities = capacities;
         for slot in self.agents.values_mut() {
             slot.desk = (slot.desk)
                 .filter(|desk| (capacities.get(desk.floor)).is_some_and(|&cap| desk.index.0 < cap));
         }
+        if changed {
+            self.refit_zones();
+        }
     }
 
     /// Give each unseated agent that is staying the first free desk, oldest
     /// first, and the `arrival` it walks in from. A desk is free while no slot
-    /// that `holds` sits at it.
+    /// that `holds` sits at it. Agents that name their project sit by project
+    /// instead ([`zones`](Self::zones)), which may move a smaller one.
     pub(crate) fn seat_unseated(
         &mut self,
         holds: impl Fn(&AgentSlot) -> bool,
@@ -839,6 +859,9 @@ impl SceneState {
     ) {
         #[cfg(test)]
         SEATINGS.with(|n| n.set(n.get() + 1));
+        if self.seats_by_project() {
+            return self.seat_projects(holds, arrival);
+        }
         let taken: BTreeSet<FloorDesk> = (self.agents.values())
             .filter(|slot| holds(slot))
             .filter_map(|slot| slot.desk)
@@ -883,7 +906,7 @@ mod tests {
         assert_eq!(back.tokens_used, 7);
     }
 
-    fn make_slot(id: AgentId, desk: usize) -> AgentSlot {
+    pub(super) fn make_slot(id: AgentId, desk: usize) -> AgentSlot {
         let now = SystemTime::now();
         AgentSlot {
             agent_id: id,
@@ -901,6 +924,7 @@ mod tests {
             tool_call_count: 0,
             running_ms: 0,
             unknown_cwd: false,
+            project: None,
             parent_id: None,
             pid: None,
             model: None,

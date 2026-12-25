@@ -268,7 +268,7 @@ pub struct HostText<'a> {
     pub badges: &'a [Badge],
     /// Each chitchat bubble, hung over its speaker's badge.
     pub bubbles: &'a [TextRun],
-    /// The wall board's lines and the floor indicator.
+    /// The wall board's lines, the floor indicator and the zones' names.
     pub signs: &'a [TextRun],
     /// The dim of the frame it is set over, which it takes too.
     pub dim: crate::look::Dim,
@@ -322,6 +322,8 @@ pub enum TextRole {
     Indicator,
     /// An agent's chitchat bubble.
     Bubble(AgentId),
+    /// A project's name on its zone.
+    Zone,
 }
 
 impl TextRun {

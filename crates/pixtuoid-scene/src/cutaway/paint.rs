@@ -209,6 +209,7 @@ fn paint_backdrop(
             Covering::Runner { base, stripe, edge } => {
                 paint_runner(at, [base, stripe, edge], pen, buf);
             }
+            Covering::Zone { hue, filled } => paint_zone(at, hue, filled, pen, buf),
         }
     }
     paint_wall(backdrop, scale, pen, buf);
@@ -912,6 +913,43 @@ fn paint_carpet_tones(backdrop: &Backdrop, carpet: Carpet, pen: Pen, buf: &mut R
     if tile.0 >= MIN_SEAMED_TILE {
         pen.shade_grid(buf, band(ground_top, ground_h), tile, SEAM_LEVEL);
     }
+}
+
+/// How far a zone's colour goes over the carpet: under desks a project fills,
+/// and under those it may grow into; then its outline.
+const ZONE_FILLED: f32 = 0.3;
+const ZONE_RESERVED: f32 = 0.09;
+const ZONE_EDGE: f32 = 0.8;
+/// A reserve's outline is on for this many logical units and off for as many.
+const ZONE_DASH: u16 = 2;
+
+/// A project's zone: its colour washed over the carpet inside an outline, whole
+/// round the desks it fills and dashed round those it may grow into.
+fn paint_zone(at: Bounds, hue: crate::sprite::Rgb, filled: bool, pen: Pen, buf: &mut RgbBuffer) {
+    let r = ArtRect {
+        x: pen.art(at.x),
+        y: pen.art(at.y),
+        w: pen.art(at.width),
+        h: pen.art(at.height),
+    };
+    let edge = (pen.density().get() / 2).max(1);
+    let dash = pen.art(ZONE_DASH).0.max(1);
+    // The carpet is a handful of tones, so each blend is worked out once.
+    let mut blends = std::collections::HashMap::new();
+    pen.recolour(buf, r, |dx, dy, under| {
+        let across = dy < edge || dy + edge >= r.h.0;
+        let down = dx < edge || dx + edge >= r.w.0;
+        let run = if across { dx } else { dy };
+        let drawn = filled || (run / dash).is_multiple_of(2);
+        let (t, key) = match (across || down) && drawn {
+            true => (ZONE_EDGE, true),
+            false if filled => (ZONE_FILLED, false),
+            false => (ZONE_RESERVED, false),
+        };
+        *blends
+            .entry((under, key))
+            .or_insert_with(|| under.mix(hue, t))
+    });
 }
 
 /// A rug on the art grid: the classic's trim, accent line and field, then a

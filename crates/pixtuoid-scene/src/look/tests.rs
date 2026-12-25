@@ -1260,6 +1260,7 @@ fn a_look_hiding_its_text_draws_none_of_it() {
                 TextRole::Bubble(_) => "bubble",
                 TextRole::Brand | TextRole::Star | TextRole::Board => "board",
                 TextRole::Indicator => "indicator",
+                TextRole::Zone => "zone",
             })
             .collect();
         assert_eq!(

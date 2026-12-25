@@ -289,6 +289,15 @@ pub(crate) fn compose_at<'a>(
     };
     let (mut collected, mut host_text) = collect_pieces(inputs, outside);
     host_text.signs = TextRun::signs(board, office.layout, frame.floor_place, theme);
+    (host_text.signs).extend(super::zones::names(
+        &frame.zones,
+        &frame.agents,
+        office.layout,
+        theme,
+    ));
+    let mut backdrop = crate::display::Backdrop::of(office.layout, theme);
+    let zones = super::zones::coverings(&frame.zones, &frame.agents, office.layout);
+    backdrop.coverings.splice(0..0, zones);
     collected.extend(signs(office, &host_text.signs));
     let sorted = depth_sort(
         collected
@@ -315,7 +324,7 @@ pub(crate) fn compose_at<'a>(
         flash_phase: crate::screen::FlashPhase::of(&moment.sky, frame),
         hovers: pieces.iter().filter_map(Piece::hover).collect(),
         pieces,
-        backdrop: crate::display::Backdrop::of(office.layout, theme),
+        backdrop,
         recolours: crate::display::Recolours::of(theme),
         host_text,
         pack,

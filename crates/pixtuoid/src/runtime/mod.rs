@@ -6,6 +6,7 @@
 pub(crate) mod driver;
 pub(crate) mod gate;
 pub(crate) mod pipeline;
+pub(crate) mod project;
 pub(crate) mod today;
 
 pub(crate) use driver::run;

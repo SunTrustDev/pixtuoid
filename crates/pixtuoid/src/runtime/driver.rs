@@ -190,7 +190,9 @@ pub(crate) async fn reducer_task(
     today: DayCount,
 ) {
     let DayCount { day_of, file } = today;
-    let mut reducer = Reducer::new().counting(day_of);
+    let mut reducer = Reducer::new()
+        .counting(day_of)
+        .by_project(super::project::project_at);
     // Disabled once the presence channel closes (all senders dropped) so its
     // `recv() -> None` branch can't busy-loop the select.
     let mut presence_open = true;

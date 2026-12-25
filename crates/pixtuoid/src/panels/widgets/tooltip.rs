@@ -136,7 +136,7 @@ fn run_line(run: &TextRun) -> Line<'_> {
         }
     };
     let spans: Vec<Span<'_>> = match (run.role, run.plate) {
-        (TextRole::Indicator | TextRole::Bubble(_), Some(plate)) => {
+        (TextRole::Indicator | TextRole::Bubble(_) | TextRole::Zone, Some(plate)) => {
             let on_plate = |s: Style| s.bg(to_color(plate));
             let pad = || Span::styled(" ", on_plate(Style::default()));
             std::iter::once(pad())
@@ -870,6 +870,7 @@ mod tests {
             tool_call_count: 0,
             running_ms: 0,
             unknown_cwd: false,
+            project: None,
             parent_id: None,
             pid: None,
             model: None,
@@ -960,6 +961,7 @@ mod tests {
                 tool_call_count: 0,
                 running_ms: 0,
                 unknown_cwd: false,
+                project: None,
                 parent_id: None,
                 pid: None,
                 model: None,

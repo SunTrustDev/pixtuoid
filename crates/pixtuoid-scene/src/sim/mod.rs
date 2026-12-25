@@ -254,6 +254,8 @@ pub(crate) fn scanline_col(desk_x: u16, beat: Beat) -> u16 {
 pub struct SimFrame {
     /// Where the floor it stepped stands: its projection's.
     pub(crate) floor_place: FloorPlace,
+    /// The desks each project holds on it.
+    pub(crate) zones: Vec<pixtuoid_core::state::Zone>,
     /// The tick's agent snapshot — placements index into it, paint borrows
     /// from it.
     pub agents: Vec<AgentSlot>,
@@ -436,6 +438,7 @@ pub(crate) fn sim_step(stores: &mut SimStores<'_>, inputs: SimInputs<'_>) -> Sim
     }
     SimFrame {
         floor_place: floor_scene.floor_place(),
+        zones: scene.zones().to_vec(),
         agents,
         poses,
         seated_agents,

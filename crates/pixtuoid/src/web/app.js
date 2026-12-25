@@ -68,6 +68,7 @@ function frame() {
   draw(now);
   showTip(now);
   showFloors();
+  showDirectory();
   due = now + Math.max(FRAME_MS - 4, office.until_next_paint(now));
 }
 
@@ -118,12 +119,59 @@ function showFloors() {
   $("up").disabled = floor + 1 >= floors;
 }
 
-function goBy(step) {
-  const to = office.floor() + step;
-  if (to < 0 || to >= office.floors()) return;
-  office.go_to(to, Date.now());
+let shownDirectory = "";
+/** Which project is on which floor; hidden while one floor holds everyone. */
+function showDirectory() {
+  const text = office.directory();
+  const key = `${office.floor()} ${text}`;
+  if (key === shownDirectory) return;
+  shownDirectory = key;
+  const rows = JSON.parse(text);
+  const directory = $("directory");
+  directory.hidden = rows.length < 2;
+  const focused = document.activeElement?.dataset?.floor;
+  directory.replaceChildren(
+    ...rows.map(({ floor, projects }) => {
+      const row = document.createElement("button");
+      row.type = "button";
+      row.dataset.floor = floor;
+      if (floor === office.floor()) row.setAttribute("aria-current", "true");
+      row.onclick = () => goTo(floor);
+      const number = document.createElement("span");
+      number.className = "number";
+      number.textContent = `F${floor + 1}`;
+      const list = document.createElement("span");
+      list.className = "projects";
+      list.append(
+        ...projects.map(({ name, color, agents, running, waiting }) => {
+          const project = document.createElement("span");
+          project.className = "project";
+          if (color) project.style.setProperty("--zone", color);
+          const label = document.createElement("span");
+          label.className = "name";
+          label.textContent = name;
+          const count = document.createElement("span");
+          count.className = waiting ? "count waiting" : "count";
+          count.textContent = waiting ? `${waiting} waiting` : running ? `${agents} · ${running} working` : `${agents}`;
+          count.title = `${agents} agents, ${running} working, ${waiting} waiting for you`;
+          project.append(label, count);
+          return project;
+        }),
+      );
+      row.append(number, list);
+      return row;
+    }),
+  );
+  if (focused) directory.querySelector(`[data-floor="${focused}"]`)?.focus();
+}
+
+function goTo(floor) {
+  if (floor < 0 || floor >= office.floors()) return;
+  office.go_to(floor, Date.now());
   due = 0;
 }
+
+const goBy = (step) => goTo(office.floor() + step);
 
 function zoomBy(step) {
   const to = zoom + step;

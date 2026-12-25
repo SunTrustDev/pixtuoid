@@ -206,11 +206,14 @@ struct Agent {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     ultracode: bool,
     /// What only a page on the same machine is told ([`encode_local`]): the
-    /// agent's own label, and its tool's detail or why it waits.
+    /// agent's own label, its tool's detail or why it waits, and its project.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     label: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     detail: Option<String>,
+    /// The repository it works in, which its office seats it by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    project: Option<String>,
 }
 
 /// Tagged so `other` can take a newer server's state
@@ -328,6 +331,7 @@ fn project_agent(slot: &AgentSlot) -> Agent {
         tool_call_count,
         running_ms,
         unknown_cwd,
+        project: _,
         parent_id,
         pid: _,
         model,
@@ -366,6 +370,7 @@ fn project_agent(slot: &AgentSlot) -> Agent {
         ultracode: *ultracode,
         label: None,
         detail: None,
+        project: None,
     }
 }
 
@@ -442,7 +447,7 @@ pub fn encode(
 }
 
 /// [`encode`] for a reader on this machine, which may also be told each agent's
-/// label (a session's title among them), its tool's detail and why it waits:
+/// label (a session's title among them), its project, its tool's detail and why it waits:
 /// text `project_agent` keeps off a network.
 ///
 /// # Errors
@@ -456,6 +461,7 @@ pub fn encode_local(
     let mut snapshot = snapshot(scene, machine, now);
     for (agent, slot) in snapshot.agents.iter_mut().zip(scene.agents.values()) {
         agent.label = Some(slot.label.to_string());
+        agent.project = slot.project.as_deref().map(str::to_owned);
         agent.detail = match &slot.state {
             ActivityState::Running { item } => item.as_ref().and_then(|item| item.detail.as_ref()),
             ActivityState::RequiresAction { reason } => reason.as_ref(),
@@ -1064,6 +1070,7 @@ fn inflate_agent(
         // No session id crosses the wire (`project_agent`).
         session_id: Arc::from(""),
         unknown_cwd,
+        project: (agent.project.as_deref()).map(|name| Arc::from(display_safe(name))),
         cwd: Arc::from(cwd.as_path()),
         label,
         state: match agent.activity {
@@ -1175,6 +1182,7 @@ mod tests {
             tool_call_count: 3,
             running_ms: 4_000,
             unknown_cwd: false,
+            project: None,
             parent_id: None,
             pid: None,
             model: None,
@@ -1402,6 +1410,7 @@ mod tests {
         let mut scene = crowd(&["a"]);
         let slot = (scene.agents.values_mut().next()).expect("a");
         slot.label = SlotLabel::renamed("om·Fix the build");
+        slot.project = Some(Arc::from("pixtuoid"));
         slot.state = ActivityState::RequiresAction {
             reason: Some(Arc::from("run the tests?")),
         };

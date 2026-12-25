@@ -1691,6 +1691,7 @@ fn every_hover_size_is_its_painted_sprite_size() {
 fn empty_frame(layout: &SceneLayout) -> SimFrame {
     SimFrame {
         floor_place: crate::floor::FloorPlace::at(0, 1),
+        zones: Vec::new(),
         agents: Vec::new(),
         poses: HashMap::new(),
         seated_agents: HashMap::new(),

@@ -1305,6 +1305,7 @@ pub fn project_floor_scene(scene: &SceneState, floor_idx: usize) -> FloorScene {
         s.clone_daemons_from(scene);
     }
     s.today = scene.today;
+    s.clone_zones_from(scene, floor_idx);
     FloorScene {
         scene: s,
         floor_place: FloorPlace {

@@ -303,6 +303,9 @@ struct StartSeen<'a> {
     observed: Option<Observed>,
 }
 
+/// Names the project a working directory belongs to.
+pub type ProjectAt = fn(&std::path::Path) -> Option<Arc<str>>;
+
 /// The event coordinator: folds `AgentEvent`s into `SceneState`, owning the
 /// cross-slot correlation maps and the stale/exit sweeps.
 #[derive(Debug, Default, Clone)]
@@ -317,6 +320,8 @@ pub struct Reducer {
     next_label_n: u32,
     /// What [`Self::counting`] was given; `None` keeps no count.
     day_of: Option<fn(SystemTime) -> jiff::civil::Date>,
+    /// What [`Self::by_project`] was given; `None` seats in order of arrival.
+    project_at: Option<ProjectAt>,
 }
 
 impl Reducer {
@@ -332,6 +337,28 @@ impl Reducer {
     pub fn counting(mut self, day_of: fn(SystemTime) -> jiff::civil::Date) -> Self {
         self.day_of = Some(day_of);
         self
+    }
+
+    /// This reducer, seating agents by project. `project_at` names the project a
+    /// working directory belongs to: finding its repository takes the disk,
+    /// which is the host's.
+    #[must_use]
+    pub fn by_project(mut self, project_at: ProjectAt) -> Self {
+        self.project_at = Some(project_at);
+        self
+    }
+
+    /// Seat a slot whose working directory was only now learned with its project.
+    fn join_project(&self, scene: &mut SceneState, agent_id: AgentId, now: SystemTime) {
+        let Some(slot) = scene.agents.get_mut(&agent_id) else {
+            return;
+        };
+        let Some(project) = self.project_at.and_then(|at| at(&slot.cwd)) else {
+            return;
+        };
+        slot.project = Some(project);
+        slot.desk = None;
+        scene.seat_unseated(|_| true, |_| Some(now));
     }
 
     /// Run the GC + exit-sweep without applying an event. Must be called
@@ -1131,7 +1158,7 @@ impl Reducer {
             return;
         }
         if let Some(slot) = scene.agents.get_mut(&agent_id) {
-            backfill_cwd(slot, ctx.cwd);
+            let healed = backfill_cwd(slot, ctx.cwd).is_some();
             // A pid-less Identity must never DOWNGRADE a cached Some (e.g. an
             // opencode plugin event following a shim-stamped one).
             if pid.is_some() {
@@ -1140,6 +1167,9 @@ impl Reducer {
             // Identity is hook-only, so the process is alive: a JSONL-seeded
             // unknown-cwd flag must not keep `STALE_UNKNOWN_CWD_TIMEOUT` armed.
             slot.unknown_cwd = false;
+            if healed {
+                self.join_project(scene, agent_id, now);
+            }
         } else {
             let attempt = self.attempt(agent_id, AttemptKind::Identity, None);
             if let Verdict::Create = self.authorizes(scene, agent_id, attempt, from, now) {
@@ -1383,7 +1413,8 @@ impl Reducer {
         }
         // A slot can exist with a MISSING cwd: an `Identity` may name none, and a
         // Codex revive ghost has an empty one.
-        if let Some(base) = backfill_cwd(slot, ctx.cwd) {
+        let healed = backfill_cwd(slot, ctx.cwd);
+        if let Some(base) = healed {
             // `base` BYPASSES the `cwd_basename_label` chokepoint, so the
             // same decode-boundary cap is applied here.
             let derived = crate::state::SlotLabel::cwd_derived(crate::state::SlotLabel::join(
@@ -1398,6 +1429,9 @@ impl Reducer {
             }
         }
         slot.last_event_at = now;
+        if healed.is_some() {
+            self.join_project(scene, agent_id, now);
+        }
         if revive {
             self.revive_in_place(scene, agent_id, now);
         }
@@ -1491,6 +1525,7 @@ impl Reducer {
                 // A PARENTED slot came from an explicit subagent signal (e.g.
                 // Copilot's `subagent.started`, whose payload carries no cwd).
                 unknown_cwd: !has_cwd && parent_id.is_none(),
+                project: self.project_at.and_then(|at| at(cwd)),
                 parent_id,
                 pid: None,
                 model: None,

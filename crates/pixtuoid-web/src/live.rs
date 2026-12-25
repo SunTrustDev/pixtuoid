@@ -2,15 +2,17 @@
 //! [`RemoteOffice`] and drawn by the engine every painter shares, floors,
 //! tooltips and pets included.
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use serde::Serialize;
 use wasm_bindgen::prelude::*;
 
 use pixtuoid_core::remote::RemoteOffice;
-use pixtuoid_core::state::MAX_FLOORS;
+use pixtuoid_core::state::{ActivityState, MAX_FLOORS, SceneState};
 use pixtuoid_scene::anim::Motion;
 use pixtuoid_scene::display::cells::CellGrid;
+use pixtuoid_scene::display::zone_hue;
 use pixtuoid_scene::floor::{Conditions, FloorInputs, OfficeSession, PetInputs};
 use pixtuoid_scene::hit::{HitAction, SceneHit};
 use pixtuoid_scene::layout::{Bounds, Size, Viewport};
@@ -194,6 +196,12 @@ impl LiveOffice {
         vec![counts.requires_action, counts.running, counts.idle]
     }
 
+    /// Each floor anyone sits on, from the top, as JSON
+    /// `[{"floor","projects":[{"name","color","agents","running","waiting"}…]}…]`.
+    pub fn directory(&self) -> String {
+        serde_json::to_string(&directory(self.remote.scene())).unwrap_or_default()
+    }
+
     /// What the thing at unit `(x, y)` of the frame on screen says of itself,
     /// as JSON `{"bg","ink","act","rows":[[{"text","color","bold"}…]…]}`, `act`
     /// whether a click there does something; `None` over the bare office.
@@ -269,6 +277,52 @@ impl LiveOffice {
             height: 1,
         })
     }
+}
+
+#[derive(Serialize)]
+struct FloorRow {
+    floor: usize,
+    projects: Vec<ProjectRow>,
+}
+
+#[derive(Serialize)]
+struct ProjectRow {
+    name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    color: Option<String>,
+    agents: usize,
+    running: usize,
+    waiting: usize,
+}
+
+fn directory(scene: &SceneState) -> Vec<FloorRow> {
+    let mut floors: BTreeMap<usize, BTreeMap<String, ProjectRow>> = BTreeMap::new();
+    for slot in scene.agents.values().filter(|s| s.exiting_at.is_none()) {
+        let Some(desk) = slot.desk else { continue };
+        let name = (scene.project_of(slot)).map_or_else(|| "Other".to_owned(), |p| p.to_string());
+        let zone = scene.zones().iter().find(|zone| *zone.project == *name);
+        let row = (floors.entry(desk.floor).or_default())
+            .entry(name.clone())
+            .or_insert_with(|| ProjectRow {
+                name,
+                color: zone.map(|zone| zone_hue(zone.hue).to_string()),
+                agents: 0,
+                running: 0,
+                waiting: 0,
+            });
+        row.agents += 1;
+        match slot.state {
+            ActivityState::Running { .. } => row.running += 1,
+            ActivityState::RequiresAction { .. } => row.waiting += 1,
+            ActivityState::Idle => {}
+        }
+    }
+    (floors.into_iter().rev())
+        .map(|(floor, projects)| FloorRow {
+            floor,
+            projects: projects.into_values().collect(),
+        })
+        .collect()
 }
 
 #[derive(Serialize)]

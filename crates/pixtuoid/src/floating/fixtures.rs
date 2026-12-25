@@ -53,6 +53,7 @@ pub(super) fn running_on(path: &str, floor: usize, desk: usize) -> pixtuoid_core
         tool_call_count: 0,
         running_ms: 0,
         unknown_cwd: false,
+        project: None,
         parent_id: None,
         pid: None,
         model: None,

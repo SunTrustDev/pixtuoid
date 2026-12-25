@@ -10,7 +10,8 @@ use crate::layout::{Bounds, FixtureKind, SceneLayout, Size};
 use crate::theme::Theme;
 
 /// The ground, the north wall band and the floor coverings: none of it moves
-/// within a layout and theme.
+/// within a layout and theme but the projects' zones, as their agents come and
+/// go.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Backdrop {
     /// The office's size, in layout cells.
@@ -24,7 +25,7 @@ pub(crate) struct Backdrop {
     pub(crate) window_rows: Range<u16>,
     /// The band's trim row ([`wall_trim_row`](crate::layout::wall_trim_row)).
     pub(crate) trim_row: u16,
-    /// Each floor covering, in the layout's fixture order.
+    /// Each floor covering, the projects' zones under the layout's fixtures.
     pub(crate) coverings: Vec<(Bounds, Covering)>,
     pub(crate) tones: BackdropTones,
 }
@@ -42,8 +43,21 @@ pub(crate) struct BackdropTones {
 /// A fixture flat on the ground, laid with the backdrop under every shadow.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Covering {
-    Rug { trim: Rgb, accent: Rgb, field: Rgb },
-    Runner { base: Rgb, stripe: Rgb, edge: Rgb },
+    Rug {
+        trim: Rgb,
+        accent: Rgb,
+        field: Rgb,
+    },
+    Runner {
+        base: Rgb,
+        stripe: Rgb,
+        edge: Rgb,
+    },
+    /// A project's desks: those it fills, or those it may grow into.
+    Zone {
+        hue: Rgb,
+        filled: bool,
+    },
 }
 
 impl Covering {

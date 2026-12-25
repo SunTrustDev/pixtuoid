@@ -126,6 +126,7 @@ fn office_scene(n: usize, max_desks: usize, base: SystemTime, busy: bool) -> Sce
                 tool_call_count: if busy { i as u32 * 7 } else { 0 },
                 running_ms: 0,
                 unknown_cwd: false,
+                project: None,
                 parent_id: None,
                 pid: None,
                 model: None,
