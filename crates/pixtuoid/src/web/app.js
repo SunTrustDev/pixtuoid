@@ -12,6 +12,9 @@ const tip = $("tip");
 
 /** The engine paints at 30 fps, whatever the display's rate. */
 const FRAME_MS = 1000 / 30;
+/** A frame is followed by this many times its own cost of rest, which holds the
+ * office to a fifth of a core on any machine and at any size. */
+const REST = 4;
 /** How many layout units tall each zoom step frames: more units, more desks. */
 const FRAMINGS = [80, 100, 130, 170, 220, 280];
 const DEFAULT_ZOOM = 2;
@@ -25,7 +28,10 @@ let zoom = DEFAULT_ZOOM;
 /** The office's size in units, and CSS pixels per unit. */
 let units = { w: 0, h: 0, css: 1 };
 let pointer = null;
-let due = 0;
+/** When the next frame may be drawn, on `performance.now()`'s clock. */
+let rested = 0;
+let timer;
+let queued;
 
 function layOut() {
   const dpr = window.devicePixelRatio || 1;
@@ -45,7 +51,9 @@ function layOut() {
   canvas.height = h * office.scale();
   canvas.style.width = `${w * units.css}px`;
   canvas.style.height = `${h * units.css}px`;
-  due = 0;
+  // Resizing cleared the canvas: no rest before this one.
+  rested = 0;
+  paintIn(0);
 }
 
 function draw(now) {
@@ -57,15 +65,25 @@ function draw(now) {
   }
 }
 
+/** Draw the next frame in `ms`, or once the last one has rested. */
+function paintIn(ms) {
+  clearTimeout(timer);
+  timer = setTimeout(() => {
+    cancelAnimationFrame(queued);
+    queued = requestAnimationFrame(frame);
+  }, Math.max(ms, rested - performance.now()));
+}
+
 function frame() {
-  requestAnimationFrame(frame);
+  const began = performance.now();
   const now = Date.now();
-  if (now < due) return;
   draw(now);
   showTip(now);
   showFloors();
   showDirectory();
-  due = now + Math.max(FRAME_MS - 4, office.until_next_paint(now));
+  const ended = performance.now();
+  rested = ended + (ended - began) * REST;
+  paintIn(Math.max(FRAME_MS - 4 - (ended - began), office.until_next_paint(now)));
 }
 
 function unitAt(event) {
@@ -164,7 +182,7 @@ function showDirectory() {
 function goTo(floor) {
   if (floor < 0 || floor >= office.floors()) return;
   office.go_to(floor, Date.now());
-  due = 0;
+  paintIn(0);
 }
 
 const goBy = (step) => goTo(office.floor() + step);
@@ -200,7 +218,7 @@ async function openTerminal(id) {
 
 function lost() {
   office.set_offline(true);
-  due = 0;
+  paintIn(0);
   document.title = "pixtuoid (offline)";
 }
 
@@ -214,7 +232,7 @@ function line(data) {
   }
   if (!hush) status.textContent = "";
   office.set_offline(false);
-  due = 0;
+  paintIn(0);
   const [waiting, running] = office.tally();
   document.title = waiting ? `(${waiting}!) pixtuoid` : running ? `(${running}) pixtuoid` : "pixtuoid";
 }
@@ -231,11 +249,11 @@ function listen(kept) {
   addEventListener("pointermove", (event) => {
     wake();
     pointer = event.target === canvas ? unitAt(event) : null;
-    due = 0;
+    showTip(Date.now());
   });
   document.addEventListener("pointerleave", () => {
     pointer = null;
-    due = 0;
+    showTip(Date.now());
   });
   canvas.addEventListener("click", (event) => {
     const { x, y } = unitAt(event);
@@ -243,7 +261,7 @@ function listen(kept) {
     if (agent) openTerminal(agent);
     const url = office.click(x, y, Date.now());
     if (url) openPage(url);
-    due = 0;
+    paintIn(0);
   });
   const fullScreen = () =>
     document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
@@ -277,13 +295,13 @@ function listen(kept) {
   theme.onchange = () => {
     office.set_theme(theme.value);
     save("theme", theme.value);
-    due = 0;
+    paintIn(0);
   };
 
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   const still = () => {
     office.set_still(reduced.matches);
-    due = 0;
+    paintIn(0);
   };
   reduced.addEventListener("change", still);
   still();
@@ -300,7 +318,6 @@ try {
   layOut();
   listen(kept);
   connect({ line, lost });
-  frame();
 } catch (error) {
   status.textContent = `The office could not open: ${error.message}`;
 }
