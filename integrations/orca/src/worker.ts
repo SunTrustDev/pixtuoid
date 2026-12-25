@@ -7,7 +7,6 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { follow, statusOf, type Status } from './office'
-import './protocol'
 
 /** `pixtuoid web`'s own default. */
 const SERVER = 'http://127.0.0.1:47821'

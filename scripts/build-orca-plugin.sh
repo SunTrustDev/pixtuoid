@@ -11,7 +11,7 @@ web=crates/pixtuoid/src/web
 rm -rf "$out"
 mkdir -p "$out/bin" "$out/src"
 cp integrations/orca/{orca-plugin.json,README.md,icon.png} LICENSE "$out/"
-cp integrations/orca/src/{office,protocol,worker}.ts "$out/src/"
+cp integrations/orca/src/{office,worker}.ts "$out/src/"
 cp -r integrations/orca/panel "$out/"
 cp "$web/app.js" "$web/app.css" "$web"/dist/pixtuoid_web{.js,_bg.wasm} "$out/panel/"
 # The browser's page, with the panel's styles over it.

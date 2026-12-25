@@ -1,5 +1,5 @@
 // What the panel (panel/link.js) and the worker say to each other.
-import 'orca'
+import type {} from 'orca'
 
 declare module 'orca' {
   interface PluginRequests {
