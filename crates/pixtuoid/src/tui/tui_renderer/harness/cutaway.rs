@@ -1479,6 +1479,34 @@ fn no_image_is_drawn_over_text() {
     }
 }
 
+/// Text that comes and goes between two transmits erased the image under it
+/// all the same, so the next transmit draws its cells again.
+#[test]
+fn text_gone_before_the_next_send_gives_its_cells_back_to_the_image() {
+    let (mut r, wire) = painter(120, 40, ImageProtocol::Sixel);
+    let scene = office();
+    let cadence = ImageProtocol::Sixel.cadence();
+    let help = |open| RenderFrames {
+        help_open: open,
+        ..Default::default()
+    };
+    r.render(&scene, t0()).expect("render");
+    wire.take();
+    let bare = text_cells(r.frame_buffer());
+    let inside = t0() + cadence / 2;
+    r.set_frames(help(true), t0());
+    r.render(&scene, inside).expect("render");
+    assert_eq!(wire.take(), "", "premise: inside the cadence");
+    let modal = &text_cells(r.frame_buffer()) - &bare;
+    assert!(!modal.is_empty(), "premise: the modal's text was drawn");
+    r.set_frames(help(false), inside);
+    let after = t0() + std::time::Duration::from_secs(2);
+    r.render(&scene, after).expect("render");
+    let sent = sixel_cells(&wire.take());
+    let left = &(&modal - &text_cells(&world_text(&r))) - &sent;
+    assert!(left.is_empty(), "cells left without the image: {left:?}");
+}
+
 /// A backend that marks on its `tap` wire where each flush of cells lands
 /// among the transmits.
 type Logged = Tapped<Window, Wire>;

@@ -353,8 +353,9 @@ impl TileCutaway {
         if self.route.protocol() == ImageProtocol::Kitty {
             return Ok(());
         }
-        if let Some(pending) = self.pending.as_mut().filter(|p| p.due) {
-            pending.tiles = self.tiles.carved(&pending.tiles, carves);
+        match self.pending.as_mut().filter(|p| p.due) {
+            Some(pending) => pending.tiles = self.tiles.carved(&pending.tiles, carves),
+            None => self.tiles.covered(carves),
         }
         self.send(now)
     }

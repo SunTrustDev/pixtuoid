@@ -120,10 +120,12 @@ pub(crate) struct Changed {
     size: (u16, u16),
 }
 
-/// What a tile was last sent with.
+/// What of a tile the terminal holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Sent {
     fingerprint: u64,
+    /// The cells it was last sent without, and those text took
+    /// [since](Tiles::covered).
     carve: Carve,
 }
 
@@ -212,6 +214,17 @@ impl Tiles {
                 carve: c.carve,
             });
             self.owed.remove(&c.tile.index);
+        }
+    }
+
+    /// Record the text a frame that sends no tile drew over them, `carves` by
+    /// tile index: its cells lost the image, whether or not the text is still
+    /// there by the next send.
+    pub(crate) fn covered(&mut self, carves: &[Carve]) {
+        for (sent, carve) in self.sent.iter_mut().zip(carves) {
+            if let Some(sent) = sent {
+                sent.carve |= carve;
+            }
         }
     }
 
