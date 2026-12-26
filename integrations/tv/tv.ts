@@ -72,6 +72,14 @@ function video(screen: string, signal: AbortSignal) {
   let live = true;
   const began = performance.now();
   let sent = 0;
+  // A screen that leaves ends ffmpeg under a frame on its way there.
+  const send = async (frame: Uint8Array, times: number) => {
+    try {
+      await Promise.all([...Array.from({ length: times }, () => ffmpeg.stdin.write(frame)), ffmpeg.stdin.flush()]);
+    } catch {
+      stop();
+    }
+  };
   const timer = setInterval(() => {
     const owed = Math.floor((performance.now() - began) / (1000 / FPS)) - sent;
     if (owed <= 0) return;
@@ -79,8 +87,7 @@ function video(screen: string, signal: AbortSignal) {
     tour(now);
     office.step(now, w, h);
     const frame = new Uint8Array(memory.buffer, office.frame_ptr(), office.frame_len());
-    for (let i = 0; i < Math.min(owed, 3); i++) ffmpeg.stdin.write(frame.slice());
-    void ffmpeg.stdin.flush();
+    void send(frame.slice(), Math.min(owed, 3));
     sent += owed;
     cost += performance.now() - start;
     frames++;
