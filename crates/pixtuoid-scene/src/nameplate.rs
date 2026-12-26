@@ -49,6 +49,14 @@ pub struct Nameplate {
 }
 
 impl Nameplate {
+    /// `name` with no suffix.
+    pub(crate) fn bare(name: &str) -> Self {
+        Self {
+            label: name.into(),
+            suffix: None,
+        }
+    }
+
     fn of(agent: &AgentSlot, shared: bool) -> Self {
         Self {
             label: agent.label.text(),

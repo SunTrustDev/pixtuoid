@@ -97,12 +97,14 @@ fn paint_run_whole(
     for span in &run.spans {
         let at = (ArtPx(x), y);
         match &span.content {
-            Content::Text(text) => crate::cutaway::text::paint(pen, buf, at, text, span.ink),
+            Content::Text(text) => {
+                crate::cutaway::text::paint(pen, buf, at, (text, run.zoom), span.ink)
+            }
             Content::Icon(icon) => {
                 crate::cutaway::text::paint_icon(pen, buf, at, (pack, *icon), span.ink)
             }
         }
-        x += crate::display::text::advance(span.text()).0;
+        x += crate::display::text::advance(span.text()).0 * run.zoom;
     }
 }
 

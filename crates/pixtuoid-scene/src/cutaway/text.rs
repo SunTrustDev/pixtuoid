@@ -228,7 +228,13 @@ pub(crate) fn ruled(c: char) -> Option<Rows> {
 }
 
 /// Paint `text` in `ink` from its top-left `(x, y)`, clipped to the buffer.
-pub(crate) fn paint(pen: Pen, buf: &mut RgbBuffer, (x, y): (ArtPx, ArtPx), text: &str, ink: Rgb) {
+pub(crate) fn paint(
+    pen: Pen,
+    buf: &mut RgbBuffer,
+    (x, y): (ArtPx, ArtPx),
+    (text, zoom): (&str, u16),
+    ink: Rgb,
+) {
     let mut left = x.0;
     for (rows, n) in clusters(text).flat_map(|(cluster, n)| glyphs(cluster, n)) {
         for (dy, mut bits) in (0u16..).zip(rows) {
@@ -236,10 +242,10 @@ pub(crate) fn paint(pen: Pen, buf: &mut RgbBuffer, (x, y): (ArtPx, ArtPx), text:
             while bits != 0 {
                 if bits & LEFTMOST_PIXEL != 0 {
                     let at = ArtRect {
-                        x: ArtPx(left.saturating_add(dx)),
-                        y: ArtPx(y.0.saturating_add(dy)),
-                        w: ArtPx(1),
-                        h: ArtPx(1),
+                        x: ArtPx(left.saturating_add(dx * zoom)),
+                        y: ArtPx(y.0.saturating_add(dy * zoom)),
+                        w: ArtPx(zoom),
+                        h: ArtPx(zoom),
                     };
                     pen.fill(buf, at, ink);
                 }
@@ -247,7 +253,7 @@ pub(crate) fn paint(pen: Pen, buf: &mut RgbBuffer, (x, y): (ArtPx, ArtPx), text:
                 dx += 1;
             }
         }
-        left = left.saturating_add(columns(n).0);
+        left = left.saturating_add(columns(n).0 * zoom);
     }
 }
 
@@ -495,7 +501,7 @@ mod tests {
             let k = s / d;
             let side = 1 + LINE_H;
             let mut buf = RgbBuffer::filled(side * k, side * k, bg);
-            paint(pen, &mut buf, (ArtPx(1), ArtPx(1)), "H", fg);
+            paint(pen, &mut buf, (ArtPx(1), ArtPx(1)), ("H", 1), fg);
             for y in 0..side * k {
                 for x in 0..side * k {
                     let art = (x / k).checked_sub(1).zip((y / k).checked_sub(1));
@@ -515,7 +521,7 @@ mod tests {
         let (bg, fg) = (Rgb { r: 0, g: 0, b: 0 }, Rgb { r: 9, g: 9, b: 9 });
         let w = advance(text).0.max(1);
         let mut buf = RgbBuffer::filled(w, LINE_H, bg);
-        paint(Pen::UNIT, &mut buf, (ArtPx(0), ArtPx(0)), text, fg);
+        paint(Pen::UNIT, &mut buf, (ArtPx(0), ArtPx(0)), (text, 1), fg);
         (0..w)
             .flat_map(|x| (0..LINE_H).map(move |y| (x, y)))
             .filter(|&(x, y)| buf.get(x, y) == fg)

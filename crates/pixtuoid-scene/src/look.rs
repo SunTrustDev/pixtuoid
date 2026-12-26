@@ -150,6 +150,9 @@ impl LookKind {
 pub enum WorldText {
     /// The image, in the scene's pixel font.
     Baked,
+    /// As [`Baked`](Self::Baked), each badge set to be read from across a
+    /// room: larger, a lead's under its project's name.
+    BakedLarge,
     /// The host, in its own font over the image (`FloorPicture::text`).
     #[doc(hidden)]
     Host,
@@ -163,7 +166,7 @@ impl WorldText {
     /// Whether the image carries it.
     pub(crate) const fn in_image(self) -> bool {
         match self {
-            Self::Baked => true,
+            Self::Baked | Self::BakedLarge => true,
             Self::Host | Self::Hidden => false,
         }
     }
@@ -172,7 +175,7 @@ impl WorldText {
     pub(crate) const fn left_to_host(self) -> bool {
         match self {
             Self::Host => true,
-            Self::Baked | Self::Hidden => false,
+            Self::Baked | Self::BakedLarge | Self::Hidden => false,
         }
     }
 
@@ -181,7 +184,7 @@ impl WorldText {
     /// host, so a frame with none shows the room as if it never hung there.
     pub(crate) const fn hangs(self, kind: crate::layout::FixtureKind) -> bool {
         match self {
-            Self::Baked | Self::Host => true,
+            Self::Baked | Self::BakedLarge | Self::Host => true,
             Self::Hidden => !kind.carries_only_world_text(),
         }
     }

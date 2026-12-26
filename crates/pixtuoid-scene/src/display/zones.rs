@@ -153,6 +153,7 @@ pub(crate) fn names(
                 spans: vec![TextSpan::new(zone.project.to_string(), ink)],
                 plate: Some(crate::badge::badge_plate_colour(theme)),
                 ring: None,
+                zoom: 1,
                 role: TextRole::Zone,
             })
         })

@@ -333,6 +333,7 @@ mod tests {
     ) -> super::Badge {
         let ink = pixtuoid_scene::badge::badge_ink(agent, theme);
         super::Badge {
+            zoom: 1,
             agent: agent.agent_id,
             at,
             within: BARE_OFFICE,
@@ -532,6 +533,7 @@ mod tests {
         let theme = &theme::NORMAL;
         let at = Point { x: 28, y: 8 };
         let run = super::TextRun {
+            zoom: 1,
             at,
             align: pixtuoid_scene::display::Align::Centre,
             within: BARE_OFFICE,
@@ -713,6 +715,7 @@ mod tests {
         let speaker = badge(Point { x: 20, y: 14 }, &idle(name), &theme::NORMAL);
         let id = speaker.agent;
         let bubble = super::TextRun {
+            zoom: 1,
             at: Point {
                 y: speaker.at.y - 2 * pixtuoid_scene::layout::CELL_ROWS,
                 ..speaker.at

@@ -618,6 +618,7 @@ impl BoardModel {
             spans,
             plate: None,
             ring: None,
+            zoom: 1,
             role,
         };
         vec![

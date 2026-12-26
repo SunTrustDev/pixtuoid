@@ -5,6 +5,7 @@
 //! cells.
 
 use crate::sprite::Rgb;
+use pixtuoid_core::state::ActivityState;
 use pixtuoid_core::{AgentId, AgentSlot};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
@@ -152,6 +153,8 @@ pub struct TextRun {
     pub plate: Option<Rgb>,
     /// A ring round a badge's text, inside its plate, in this ink.
     pub ring: Option<Rgb>,
+    /// How many art pixels a side of its glyphs' pixels takes.
+    pub zoom: u16,
     /// What it labels.
     pub role: TextRole,
 }
@@ -217,6 +220,8 @@ pub struct Badge {
     pub name: TextSpan,
     /// The fill behind it.
     pub plate: Rgb,
+    /// As [`TextRun::zoom`].
+    pub zoom: u16,
 }
 
 impl Badge {
@@ -236,7 +241,19 @@ impl Badge {
             marker: ink.marker,
             name: TextSpan::new(crate::badge::badge_text(&name), ink.name),
             plate: crate::badge::badge_plate_colour(theme),
+            zoom: 1,
         }
+    }
+
+    /// It for a [large](crate::look::WorldText::BakedLarge) look: one that
+    /// waits for the user is its ink's plate, so it stands out of the others.
+    pub(crate) fn enlarged(mut self, agent: &AgentSlot) -> Self {
+        self.zoom = crate::badge::LARGE_ZOOM;
+        self.name.content = Content::Text(crate::badge::large_badge_text(agent));
+        if matches!(agent.state, ActivityState::RequiresAction { .. }) {
+            std::mem::swap(&mut self.plate, &mut self.name.ink);
+        }
+        self
     }
 
     /// It as a pixel painter's run: the name on the plate, the marker its
@@ -249,6 +266,7 @@ impl Badge {
             spans: vec![self.name.clone()],
             plate: Some(self.plate),
             ring: Some(self.marker),
+            zoom: self.zoom,
             role: TextRole::Badge(self.agent),
         }
     }
@@ -378,6 +396,7 @@ impl TextRun {
                 .collect(),
             plate: Some(plate),
             ring: None,
+            zoom: 1,
             role: TextRole::Indicator,
         }
     }
@@ -401,17 +420,21 @@ impl TextRun {
         badge: &Badge,
         theme: &Theme,
     ) -> Self {
-        let Badge { at, within, .. } = *badge;
+        let Badge {
+            at, within, zoom, ..
+        } = *badge;
+        let lift = BUBBLE_LIFT + (zoom - 1) * crate::layout::CELL_ROWS;
         Self {
             at: Point {
                 x: at.x,
-                y: at.y.saturating_sub(BUBBLE_LIFT),
+                y: at.y.saturating_sub(lift),
             },
             align: Align::Over,
             within,
             spans: vec![TextSpan::new(bubble.text, theme.ui.tooltip_text)],
             plate: Some(theme.ui.tooltip_bg),
             ring: None,
+            zoom: 1,
             role: TextRole::Bubble(bubble.speaker),
         }
     }

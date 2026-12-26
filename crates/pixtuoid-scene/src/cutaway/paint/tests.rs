@@ -350,6 +350,7 @@ fn a_runs_spans_step_on_one_grid_on_a_plate_or_off_one() {
             spans: vec![TextSpan::new(first, a), TextSpan::new(second, b)],
             plate,
             ring: None,
+            zoom: 1,
             role,
         };
         let mut buf = RgbBuffer::filled(96, 16, Rgb { r: 0, g: 0, b: 0 });

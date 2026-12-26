@@ -5,7 +5,7 @@
 use crate::sprite::Rgb;
 use pixtuoid_core::AgentSlot;
 use pixtuoid_core::source::registry::descriptor_for;
-use pixtuoid_core::state::ActivityState;
+use pixtuoid_core::state::{ActivityState, SlotLabel};
 
 use crate::layout::DESK_W;
 use crate::nameplate::Nameplate;
@@ -64,6 +64,22 @@ const _: () =
 pub const BADGE_CELLS: u16 = DESK_W + BADGE_OVERHANG;
 /// The cells a badge may run past its desk's width.
 const BADGE_OVERHANG: u16 = 4;
+
+/// How many art pixels a side of a large badge's glyph pixel takes.
+pub(crate) const LARGE_ZOOM: u16 = 2;
+/// The cells a large badge's name may take: what its neighbours' desks leave.
+const LARGE_CELLS: u16 = 11;
+
+/// What a large badge calls `agent`: a lead by its project, else its label
+/// without the source, which its ring tells.
+pub(crate) fn large_badge_text(agent: &AgentSlot) -> String {
+    let label = agent.label.split_once(SlotLabel::SEP);
+    let name = match (agent.parent_id, &agent.project) {
+        (None, Some(project)) => project,
+        _ => label.map_or(&*agent.label, |(_, rest)| rest),
+    };
+    Nameplate::bare(name).fit(LARGE_CELLS).trim_end().to_owned()
+}
 
 /// `agent`'s [`BadgeInk`]. Its marker reads the agent's source, never its
 /// label, which a cwd-less agent wears as a bare prefix and a rename as its
@@ -252,6 +268,33 @@ mod tests {
         );
         assert_eq!(shown, whole.fit(super::BADGE_CELLS - marker));
         assert!(shown.ends_with(&Suffix::of(a.agent_id).tail()), "{shown:?}");
+    }
+
+    /// Read from across a room, a lead is its project and a subagent its bare
+    /// name, and one that waits for the user turns its plate and ink about.
+    #[test]
+    fn a_large_badge_names_the_project_or_the_subagent() {
+        let mut lead = slot("om\u{b7}UNITY: Research", "lead", 0, running());
+        lead.project = Some(Arc::from("Jimboland"));
+        let mut sub = slot("om\u{b7}UniverseGenerator", "sub", 1, running());
+        sub.project = Some(Arc::from("Jimboland"));
+        sub.parent_id = Some(lead.agent_id);
+        let mut asks = lead.clone();
+        asks.state = ActivityState::RequiresAction { reason: None };
+        let s = scene_of(vec![lead.clone(), sub.clone()]);
+        let namesakes = Namesakes::of(s.agents.values());
+        let badge = |agent| {
+            let at = crate::layout::Point { x: 0, y: 0 };
+            let theme = &crate::theme::NORMAL;
+            crate::display::Badge::new((at, crate::layout::BARE_OFFICE), agent, &namesakes, theme)
+                .enlarged(agent)
+        };
+        assert_eq!(badge(&lead).name.text(), "Jimboland");
+        assert_eq!(badge(&sub).name.text(), "UniverseGen");
+        let plate = super::badge_plate_colour(&crate::theme::NORMAL);
+        assert_eq!(badge(&lead).plate, plate);
+        assert_eq!(badge(&asks).name.ink, plate);
+        assert_ne!(badge(&asks).plate, plate);
     }
 
     /// The snapshot casts share each team's label, so every team badge is suffixed.

@@ -66,9 +66,12 @@ impl PlateInsets {
         self.rim + self.ring_w + self.gap
     }
 
-    /// Its plate's size round a line `cells` wide.
-    const fn plate(self, cells: u16) -> (u16, u16) {
-        (cells + 2 * self.line(), LINE_H + 2 * self.line())
+    /// Its plate's size round a line `cells` wide, at `zoom`.
+    const fn plate(self, cells: u16, zoom: u16) -> (u16, u16) {
+        (
+            cells * zoom + 2 * self.line(),
+            LINE_H * zoom + 2 * self.line(),
+        )
     }
 
     /// Its ring's four sides in `plate`.
@@ -115,7 +118,7 @@ fn centred(centre: ArtPx, top: ArtPx, (w, h): (u16, u16)) -> ArtRect {
 /// The size of `run`'s plate round `text`: its ring's insets round the cells, else a plain plate.
 fn plate_size(run: &TextRun, text: &str) -> (u16, u16) {
     match ring_insets(run) {
-        Some(insets) => insets.plate(advance(text).0),
+        Some(insets) => insets.plate(advance(text).0, run.zoom),
         None => (width(text).0.saturating_add(2 * PLATE_PAD), PLATE_H),
     }
 }
@@ -688,6 +691,7 @@ fn collect_pieces(
         frame,
         office,
         moment,
+        text,
         ..
     } = inputs;
     let layout = office.layout;
@@ -700,7 +704,7 @@ fn collect_pieces(
         outside,
     );
     let mut badges = Vec::new();
-    let carried = push_characters(frame, office, (&mut order, &mut badges));
+    let carried = push_characters(frame, office, text, (&mut order, &mut badges));
     let host_text = crate::display::text::HostRuns {
         bubbles: push_bubbles(frame, office, &badges, &mut order),
         badges: badges.into(),
@@ -1292,6 +1296,7 @@ fn chair_span(
 fn push_characters(
     frame: &SimFrame,
     office: Office<'_>,
+    text: crate::look::WorldText,
     (order, badges): (&mut Vec<(Span, PieceKind)>, &mut Vec<crate::display::Badge>),
 ) -> Vec<crate::layout::Point> {
     let Office {
@@ -1368,6 +1373,10 @@ fn push_characters(
         );
         let badge =
             crate::display::Badge::new((anchor, layout.text_area()), agent, &namesakes, theme);
+        let badge = match text {
+            crate::look::WorldText::BakedLarge => badge.enlarged(agent),
+            _ => badge,
+        };
         let run = badge.run();
         badges.push(badge);
         order.push((
