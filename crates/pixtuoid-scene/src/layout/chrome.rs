@@ -86,6 +86,24 @@ impl SceneLayout {
     pub fn board_panel(&self) -> Bounds {
         super::roster::neon_panel(self.inner)
     }
+
+    /// The wall sign's outer box where `text` sets the room's words, and the
+    /// zoom of its lines: a [large](crate::look::WorldText::BakedLarge) one
+    /// doubles its interior where the wall has room for it by the door.
+    pub(crate) fn board_panel_for(&self, text: crate::look::WorldText) -> (Bounds, u16) {
+        let panel = self.board_panel();
+        let zoom = crate::badge::LARGE_ZOOM;
+        let large = Bounds {
+            width: super::NEON_PANEL_INNER_W * zoom + 2 * super::NEON_PANEL_BORDER,
+            height: super::NEON_PANEL_INNER_H * zoom + 2 * super::NEON_PANEL_BORDER,
+            ..panel
+        };
+        if text == crate::look::WorldText::BakedLarge && large.right() <= self.door.x {
+            (large, zoom)
+        } else {
+            (panel, 1)
+        }
+    }
 }
 
 impl Bounds {

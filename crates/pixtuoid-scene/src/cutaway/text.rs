@@ -25,11 +25,24 @@ static FUSION: &[u8] = include_bytes!("../../fonts/fusion-pixel-8px.bin");
 #[cfg(not(feature = "pixel-font"))]
 static FUSION: &[u8] = &[];
 
-/// Fusion Pixel's code points, ascending, and their glyphs; `None` when it
-/// was generated for another [`LINE_H`].
-fn fusion_font() -> Option<(&'static [[u8; 2]], &'static [Rows])> {
-    let (&[rows, n_lo, n_hi], rest) = FUSION.split_first_chunk::<3>()?;
-    if u16::from(rows) != LINE_H {
+/// Terminus Bold 8x16, written by `scripts/gen-large-font.py`: double-size
+/// text, whose doubled three-pixel letters would blur `M` into `H`.
+#[cfg(feature = "pixel-font")]
+static TERMINUS: &[u8] = include_bytes!("../../fonts/terminus-bold-8x16.bin");
+#[cfg(not(feature = "pixel-font"))]
+static TERMINUS: &[u8] = &[];
+
+/// A line of text at [`LARGE_ZOOM`](crate::badge::LARGE_ZOOM), in art pixels.
+const LARGE_H: usize = (crate::badge::LARGE_ZOOM * LINE_H) as usize;
+
+/// A font's code points, ascending, and their glyphs, `H` rows each.
+type Face<const H: usize> = (&'static [[u8; 2]], &'static [[u8; H]]);
+
+/// `face` read; `None` when it was
+/// generated for lines of other than `H` rows.
+fn face<const H: usize>(face: &'static [u8]) -> Option<Face<H>> {
+    let (&[rows, n_lo, n_hi], rest) = face.split_first_chunk::<3>()?;
+    if usize::from(rows) != H {
         return None;
     }
     let n = usize::from(u16::from_le_bytes([n_lo, n_hi]));
@@ -40,7 +53,12 @@ fn fusion_font() -> Option<(&'static [[u8; 2]], &'static [Rows])> {
 /// `c`'s glyph in Fusion Pixel, if it draws one in the cells a terminal
 /// gives it.
 fn fusion(c: char) -> Option<Rows> {
-    let (points, glyphs) = fusion_font()?;
+    drawn(FUSION, c)
+}
+
+/// `c`'s glyph in `font`, if it draws one.
+fn drawn<const H: usize>(font: &'static [u8], c: char) -> Option<[u8; H]> {
+    let (points, glyphs) = face(font)?;
     let point = u16::try_from(u32::from(c)).ok()?;
     let i = points
         .binary_search_by_key(&point, |b| u16::from_le_bytes(*b))
@@ -236,22 +254,32 @@ pub(crate) fn paint(
     ink: Rgb,
 ) {
     let mut left = x.0;
-    for (rows, n) in clusters(text).flat_map(|(cluster, n)| glyphs(cluster, n)) {
-        for (dy, mut bits) in (0u16..).zip(rows) {
-            let mut dx = 0;
-            while bits != 0 {
-                if bits & LEFTMOST_PIXEL != 0 {
-                    let at = ArtRect {
-                        x: ArtPx(left.saturating_add(dx * zoom)),
-                        y: ArtPx(y.0.saturating_add(dy * zoom)),
-                        w: ArtPx(zoom),
-                        h: ArtPx(zoom),
-                    };
-                    pen.fill(buf, at, ink);
-                }
-                bits <<= 1;
-                dx += 1;
-            }
+    let drawn = clusters(text).flat_map(|(cluster, n)| {
+        let mut chars = cluster.chars();
+        let lone = chars.next().filter(|_| chars.next().is_none());
+        let large = lone
+            .filter(|_| zoom == crate::badge::LARGE_ZOOM)
+            .and_then(|c| drawn::<LARGE_H>(TERMINUS, c));
+        glyphs(cluster, n).map(move |(rows, n)| (large, rows, n))
+    });
+    for (large, rows, n) in drawn {
+        let mut dot = |dx: u16, dy: u16, side: u16| {
+            let at = ArtRect {
+                x: ArtPx(left.saturating_add(dx * side)),
+                y: ArtPx(y.0.saturating_add(dy * side)),
+                w: ArtPx(side),
+                h: ArtPx(side),
+            };
+            pen.fill(buf, at, ink);
+        };
+        let (rows, side) = match &large {
+            Some(rows) => (&rows[..], 1),
+            None => (&rows[..], zoom),
+        };
+        for (dy, bits) in (0u16..).zip(rows) {
+            (0..u8::BITS as u16)
+                .filter(|dx| bits & (LEFTMOST_PIXEL >> dx) != 0)
+                .for_each(|dx| dot(dx, dy, side));
         }
         left = left.saturating_add(columns(n).0 * zoom);
     }
@@ -263,7 +291,7 @@ pub(crate) fn paint_icon(
     pen: Pen,
     buf: &mut RgbBuffer,
     (x, y): (ArtPx, ArtPx),
-    (pack, icon): (&crate::pack::OfficeArt, crate::display::Icon),
+    (pack, icon, zoom): (&crate::pack::OfficeArt, crate::display::Icon, u16),
     ink: Rgb,
 ) {
     let frame = pack
@@ -274,10 +302,10 @@ pub(crate) fn paint_icon(
         for dx in 0..frame.width() {
             if let Some(&Some(rgb)) = frame.get(dx, dy) {
                 let at = ArtRect {
-                    x: ArtPx(x.0.saturating_add(dx)),
-                    y: ArtPx(y.0.saturating_add(dy)),
-                    w: ArtPx(1),
-                    h: ArtPx(1),
+                    x: ArtPx(x.0.saturating_add(dx * zoom)),
+                    y: ArtPx(y.0.saturating_add(dy * zoom)),
+                    w: ArtPx(zoom),
+                    h: ArtPx(zoom),
                 };
                 pen.fill(buf, at, rgb);
             }
@@ -288,6 +316,7 @@ pub(crate) fn paint_icon(
 #[cfg(test)]
 mod tests {
     use super::*;
+
     use crate::display::pen::test_density;
     use crate::display::text::{advance, width};
 
@@ -640,7 +669,8 @@ mod tests {
     #[cfg(feature = "pixel-font")]
     #[test]
     fn every_fusion_glyph_fits_its_characters_cells() {
-        let (points, glyphs) = fusion_font().expect("the header matches LINE_H");
+        let (points, glyphs) =
+            face::<{ LINE_H as usize }>(FUSION).expect("the header matches LINE_H");
         assert_eq!(points.len(), glyphs.len());
         let points: Vec<u16> = points.iter().map(|&b| u16::from_le_bytes(b)).collect();
         assert!(
@@ -685,5 +715,17 @@ mod tests {
         assert!(fits(&wide(0b1111_0000), 1));
         assert!(fits(&wide(u8::MAX), 2));
         assert!(!fits(&wide(0b1000_0000), 0));
+    }
+
+    /// Every letter a badge writes in Latin has its own large glyph, so none
+    /// falls back to a doubled small one.
+    #[cfg(feature = "pixel-font")]
+    #[test]
+    fn the_large_face_draws_ascii_and_accents() {
+        let missing: String = ('!'..='~')
+            .chain("àèéìòùçñöü".chars())
+            .filter(|&c| super::drawn::<LARGE_H>(TERMINUS, c).is_none())
+            .collect();
+        assert_eq!(missing, "");
     }
 }

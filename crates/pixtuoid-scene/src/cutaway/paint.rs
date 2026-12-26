@@ -101,7 +101,7 @@ fn paint_run_whole(
                 crate::cutaway::text::paint(pen, buf, at, (text, run.zoom), span.ink)
             }
             Content::Icon(icon) => {
-                crate::cutaway::text::paint_icon(pen, buf, at, (pack, *icon), span.ink)
+                crate::cutaway::text::paint_icon(pen, buf, at, (pack, *icon, run.zoom), span.ink)
             }
         }
         x += crate::display::text::advance(span.text()).0 * run.zoom;

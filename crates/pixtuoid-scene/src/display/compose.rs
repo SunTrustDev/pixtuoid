@@ -119,7 +119,10 @@ fn centred(centre: ArtPx, top: ArtPx, (w, h): (u16, u16)) -> ArtRect {
 fn plate_size(run: &TextRun, text: &str) -> (u16, u16) {
     match ring_insets(run) {
         Some(insets) => insets.plate(advance(text).0, run.zoom),
-        None => (width(text).0.saturating_add(2 * PLATE_PAD), PLATE_H),
+        None => (
+            (width(text).0 * run.zoom).saturating_add(2 * PLATE_PAD),
+            PLATE_H + LINE_H * (run.zoom - 1),
+        ),
     }
 }
 
@@ -181,20 +184,20 @@ pub(crate) fn run_rect(run: &TextRun, pen: Pen) -> ArtRect {
     let rect = match run.align {
         Align::Over => return badge_plate(run, pen),
         Align::Centre => ArtRect {
-            h: ArtPx(cell.max(LINE_H)),
+            h: ArtPx(cell.max(LINE_H * run.zoom)),
             ..centred(pen.art(run.at.x), pen.art(run.at.y), plate_size(run, &text))
         },
         Align::Left | Align::Right => {
             let x = pen.art(run.at.x).0;
             let x = match run.align {
-                Align::Right => x.saturating_sub(advance(&text).0),
+                Align::Right => x.saturating_sub(advance(&text).0 * run.zoom),
                 _ => x,
             };
             ArtRect {
                 x: ArtPx(x),
-                y: ArtPx(pen.art(run.at.y).0 + cell.saturating_sub(LINE_H) / 2),
-                w: ArtPx(width(&text).0.max(1)),
-                h: ArtPx(LINE_H),
+                y: ArtPx(pen.art(run.at.y).0 + cell.saturating_sub(LINE_H * run.zoom) / 2),
+                w: ArtPx((width(&text).0 * run.zoom).max(1)),
+                h: ArtPx(LINE_H * run.zoom),
             }
         }
     };
@@ -291,13 +294,18 @@ pub(crate) fn compose_at<'a>(
         text,
     };
     let (mut collected, mut host_text) = collect_pieces(inputs, outside);
-    host_text.signs = TextRun::signs(board, office.layout, frame.floor_place, theme);
-    (host_text.signs).extend(super::zones::names(
-        &frame.zones,
-        &frame.agents,
-        office.layout,
-        theme,
-    ));
+    host_text.signs = if text == crate::look::WorldText::BakedLarge {
+        TextRun::large_signs(board, office.layout, frame.floor_place, theme)
+    } else {
+        let mut signs = TextRun::signs(board, office.layout, frame.floor_place, theme);
+        signs.extend(super::zones::names(
+            &frame.zones,
+            &frame.agents,
+            office.layout,
+            theme,
+        ));
+        signs
+    };
     let mut backdrop = crate::display::Backdrop::of(office.layout, theme);
     let zones = super::zones::coverings(&frame.zones, &frame.agents, office.layout);
     backdrop.coverings.splice(0..0, zones);
@@ -711,7 +719,10 @@ fn collect_pieces(
         ..Default::default()
     };
     push_creatures(frame, office, &mut order);
-    for fixture in layout.fixtures().filter(|f| inputs.text.hangs(f.kind)) {
+    for mut fixture in layout.fixtures().filter(|f| inputs.text.hangs(f.kind)) {
+        if fixture.kind == crate::layout::FixtureKind::NeonSign {
+            (fixture.visual, _) = layout.board_panel_for(text);
+        }
         push_fixture(fixture, inputs, &carried, &mut order);
     }
     wall_segments(layout, crate::glass::WallTrim::of(office.theme), &mut order);

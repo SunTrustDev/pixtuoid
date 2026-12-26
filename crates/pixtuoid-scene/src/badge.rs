@@ -78,7 +78,14 @@ pub(crate) fn large_badge_text(agent: &AgentSlot) -> String {
         (None, Some(project)) => project,
         _ => label.map_or(&*agent.label, |(_, rest)| rest),
     };
-    Nameplate::bare(name).fit(LARGE_CELLS).trim_end().to_owned()
+    let plate = Nameplate::bare(name);
+    let cut = plate.fit(LARGE_CELLS);
+    // Whole words, where the name has them.
+    let whole = match cut.rsplit_once(' ') {
+        Some((words, _)) if cut.len() < name.len() => words,
+        _ => &cut,
+    };
+    whole.trim_end().to_owned()
 }
 
 /// `agent`'s [`BadgeInk`]. Its marker reads the agent's source, never its
@@ -291,6 +298,9 @@ mod tests {
         };
         assert_eq!(badge(&lead).name.text(), "Jimboland");
         assert_eq!(badge(&sub).name.text(), "UniverseGen");
+        let mut wordy = lead.clone();
+        wordy.project = Some(Arc::from("Daniel Dreamstead I"));
+        assert_eq!(badge(&wordy).name.text(), "Daniel");
         let plate = super::badge_plate_colour(&crate::theme::NORMAL);
         assert_eq!(badge(&lead).plate, plate);
         assert_eq!(badge(&asks).name.ink, plate);

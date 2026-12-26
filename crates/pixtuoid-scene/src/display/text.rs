@@ -124,6 +124,9 @@ pub(crate) const LABEL_GAP: u16 = 2;
 /// cell row clear of the badge.
 const BUBBLE_LIFT: u16 = 2 * crate::layout::CELL_ROWS;
 
+/// Rows down the elevator's doors a large floor sign hangs.
+const LARGE_FLOOR_DROP: u16 = 4;
+
 /// How far the floor indicator's arrow with no floor its way sinks into the
 /// plate. The pixel painters draw it with the lit arrow's art, so ink alone
 /// tells the two apart.
@@ -414,6 +417,36 @@ impl TextRun {
         runs
     }
 
+    /// The signs a [large](crate::look::WorldText::BakedLarge) look hangs: the
+    /// board's lines on its larger panel, and the floor on its elevator's
+    /// doors, the one place by it that takes a line this tall. The zones go
+    /// unnamed, as each lead's badge names its project.
+    pub(crate) fn large_signs(
+        board: &crate::neon_sign::BoardModel,
+        layout: &crate::layout::SceneLayout,
+        floor: crate::floor::FloorPlace,
+        theme: &Theme,
+    ) -> Vec<Self> {
+        let (panel, zoom) = layout.board_panel_for(crate::look::WorldText::BakedLarge);
+        let border = crate::layout::NEON_PANEL_BORDER;
+        let interior = Bounds {
+            x: panel.x + border,
+            y: panel.y + border,
+            width: panel.width - 2 * border,
+            height: panel.height - 2 * border,
+        };
+        let mut runs = board.runs(theme, interior, layout.text_area());
+        for run in &mut runs {
+            run.at.y = interior.y + (run.at.y - interior.y) * zoom;
+            run.zoom = zoom;
+        }
+        let mut floor = Self::indicator(layout, floor, theme);
+        floor.at.y = layout.door.y + LARGE_FLOOR_DROP;
+        floor.zoom = crate::badge::LARGE_ZOOM;
+        runs.push(floor);
+        runs
+    }
+
     /// `bubble` over its speaker's `badge`, in the tooltip's ink on its plate.
     pub(crate) fn bubble(
         bubble: &crate::chitchat::ChitchatBubble,
@@ -434,7 +467,7 @@ impl TextRun {
             spans: vec![TextSpan::new(bubble.text, theme.ui.tooltip_text)],
             plate: Some(theme.ui.tooltip_bg),
             ring: None,
-            zoom: 1,
+            zoom,
             role: TextRole::Bubble(bubble.speaker),
         }
     }

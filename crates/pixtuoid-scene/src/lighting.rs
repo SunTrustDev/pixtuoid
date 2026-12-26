@@ -295,7 +295,7 @@ impl Lights {
             neon: Emitter {
                 kind: EmitterKind::NeonGlow,
                 light: {
-                    let panel = layout.board_panel();
+                    let (panel, _) = layout.board_panel_for(inputs.text);
                     Light::Glow {
                         at: Point {
                             x: panel.x,
