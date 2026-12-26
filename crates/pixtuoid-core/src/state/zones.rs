@@ -235,7 +235,7 @@ impl Seating<'_> {
     }
 
     /// The free desk of `project`'s zone nearest `lead`'s; without a lead, one in
-    /// its emptiest pod, so each session has room for its own subagents.
+    /// its fullest pod with room, so a project's sessions sit together.
     fn desk(&self, project: &str, lead: Option<FloorDesk>) -> Option<FloorDesk> {
         let zone = self.zone(project)?;
         let free = |pod: FloorPod| {
@@ -257,7 +257,7 @@ impl Seating<'_> {
                 };
                 (zone.pods.iter())
                     .filter_map(|&pod| Some((sitting(pod), free(pod).next()?)))
-                    .min_by_key(|(sitting, _)| *sitting)
+                    .min_by_key(|(sitting, _)| std::cmp::Reverse(*sitting))
                     .map(|(_, desk)| desk)
             }
         }
@@ -538,12 +538,28 @@ mod tests {
     #[test]
     fn a_subagent_sits_in_its_leads_pod_and_zone_whatever_its_own_folder() {
         let mut s = office(12);
-        let one = arrive(&mut s, 0, "a", None);
-        let two = arrive(&mut s, 1, "a", None);
-        assert_ne!(pod(&s, one), pod(&s, two), "each lead has room of its own");
-        let child = arrive(&mut s, 2, "elsewhere", Some(two));
-        assert_eq!(pod(&s, child), pod(&s, two));
+        let leads: Vec<_> = (0..5).map(|n| arrive(&mut s, n, "a", None)).collect();
+        assert_ne!(pod(&s, leads[0]), pod(&s, leads[4]), "premise: two pods");
+        let child = arrive(&mut s, 5, "elsewhere", Some(leads[4]));
+        assert_eq!(pod(&s, child), pod(&s, leads[4]));
         assert_eq!(s.zones().len(), 1);
+    }
+
+    /// A project's sessions fill one pod before they open the next, and one
+    /// that comes when a desk has freed up takes it.
+    #[test]
+    fn a_projects_sessions_sit_together() {
+        let mut s = office(12);
+        let first = arrive(&mut s, 0, "a", None);
+        arrive(&mut s, 1, "b", None);
+        let rest: Vec<_> = (2..5).map(|n| arrive(&mut s, n, "a", None)).collect();
+        assert!(rest.iter().all(|&id| pod(&s, id) == pod(&s, first)));
+        let fifth = arrive(&mut s, 5, "a", None);
+        assert_ne!(pod(&s, fifth), pod(&s, first), "the pod is full");
+        s.agents.remove(&rest[0]);
+        let late = arrive(&mut s, 6, "a", None);
+        assert_eq!(pod(&s, late), pod(&s, first));
+        no_desk_twice(&s);
     }
 
     #[test]
