@@ -70,13 +70,14 @@ pub(crate) const LARGE_ZOOM: u16 = 2;
 /// The cells a large badge's name may take: what its neighbours' desks leave.
 const LARGE_CELLS: u16 = 11;
 
-/// What a large badge calls `agent`: a lead by its project, else its label
-/// without the source, which its ring tells.
+/// What a large badge calls `agent`: its label without the source, which its
+/// ring tells, and a lead's cut to its topic (`UNITY: Improve worlds`).
 pub(crate) fn large_badge_text(agent: &AgentSlot) -> String {
     let label = agent.label.split_once(SlotLabel::SEP);
-    let name = match (agent.parent_id, &agent.project) {
-        (None, Some(project)) => project,
-        _ => label.map_or(&*agent.label, |(_, rest)| rest),
+    let label = label.map_or(&*agent.label, |(_, rest)| rest);
+    let name = match (agent.parent_id, label.split_once(": ")) {
+        (None, Some((topic, _))) => topic,
+        _ => label,
     };
     let plate = Nameplate::bare(name);
     let cut = plate.fit(LARGE_CELLS);
@@ -277,14 +278,13 @@ mod tests {
         assert!(shown.ends_with(&Suffix::of(a.agent_id).tail()), "{shown:?}");
     }
 
-    /// Read from across a room, a lead is its project and a subagent its bare
-    /// name, and one that waits for the user turns its plate and ink about.
+    /// Read from across a room, a lead is its topic, starred on a light plate,
+    /// a subagent its bare name on the usual one, and either that waits for
+    /// the user is on its tone.
     #[test]
-    fn a_large_badge_names_the_project_or_the_subagent() {
-        let mut lead = slot("om\u{b7}UNITY: Research", "lead", 0, running());
-        lead.project = Some(Arc::from("Jimboland"));
+    fn a_large_badge_sets_a_lead_and_a_waiter_apart() {
+        let lead = slot("om\u{b7}UNITY: Research", "lead", 0, running());
         let mut sub = slot("om\u{b7}UniverseGenerator", "sub", 1, running());
-        sub.project = Some(Arc::from("Jimboland"));
         sub.parent_id = Some(lead.agent_id);
         let mut asks = lead.clone();
         asks.state = ActivityState::RequiresAction { reason: None };
@@ -294,17 +294,18 @@ mod tests {
             let at = crate::layout::Point { x: 0, y: 0 };
             let theme = &crate::theme::NORMAL;
             crate::display::Badge::new((at, crate::layout::BARE_OFFICE), agent, &namesakes, theme)
-                .enlarged(agent)
+                .enlarged(agent, theme)
         };
-        assert_eq!(badge(&lead).name.text(), "Jimboland");
+        assert_eq!(badge(&lead).name.text(), "UNITY");
         assert_eq!(badge(&sub).name.text(), "UniverseGen");
-        let mut wordy = lead.clone();
-        wordy.project = Some(Arc::from("Daniel Dreamstead I"));
+        let wordy = slot("om\u{b7}Daniel Dreamstead I", "wordy", 2, running());
         assert_eq!(badge(&wordy).name.text(), "Daniel");
         let plate = super::badge_plate_colour(&crate::theme::NORMAL);
-        assert_eq!(badge(&lead).plate, plate);
+        assert_eq!(badge(&sub).plate, plate);
+        assert!(badge(&lead).starred && !badge(&sub).starred);
+        assert_eq!(badge(&lead).name.ink, plate);
         assert_eq!(badge(&asks).name.ink, plate);
-        assert_ne!(badge(&asks).plate, plate);
+        assert_ne!(badge(&asks).plate, badge(&lead).plate);
     }
 
     /// The snapshot casts share each team's label, so every team badge is suffixed.

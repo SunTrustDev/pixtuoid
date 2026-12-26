@@ -225,6 +225,8 @@ pub struct Badge {
     pub plate: Rgb,
     /// As [`TextRun::zoom`].
     pub zoom: u16,
+    /// Whether a star leads the name.
+    pub starred: bool,
 }
 
 impl Badge {
@@ -245,16 +247,23 @@ impl Badge {
             name: TextSpan::new(crate::badge::badge_text(&name), ink.name),
             plate: crate::badge::badge_plate_colour(theme),
             zoom: 1,
+            starred: false,
         }
     }
 
-    /// It for a [large](crate::look::WorldText::BakedLarge) look: one that
-    /// waits for the user is its ink's plate, so it stands out of the others.
-    pub(crate) fn enlarged(mut self, agent: &AgentSlot) -> Self {
+    /// It for a [large](crate::look::WorldText::BakedLarge) look: a lead's is
+    /// starred on a light plate, ringed in its tone, and one that waits for
+    /// the user is on its tone, so both stand out of the others.
+    pub(crate) fn enlarged(mut self, agent: &AgentSlot, theme: &Theme) -> Self {
+        self.starred = agent.parent_id.is_none();
         self.zoom = crate::badge::LARGE_ZOOM;
         self.name.content = Content::Text(crate::badge::large_badge_text(agent));
         if matches!(agent.state, ActivityState::RequiresAction { .. }) {
             std::mem::swap(&mut self.plate, &mut self.name.ink);
+        } else if self.starred {
+            self.marker = self.name.ink;
+            self.name.ink = self.plate;
+            self.plate = theme.ui.tooltip_text;
         }
         self
     }
@@ -262,11 +271,19 @@ impl Badge {
     /// It as a pixel painter's run: the name on the plate, the marker its
     /// [`ring`](TextRun::ring).
     pub(crate) fn run(&self) -> TextRun {
+        let mut spans = vec![self.name.clone()];
+        if self.starred {
+            let star = TextSpan {
+                content: Content::Icon(Icon::Star),
+                ink: self.name.ink,
+            };
+            spans.splice(0..0, [star, TextSpan::new(" ", self.name.ink)]);
+        }
         TextRun {
             at: self.at,
             align: Align::Over,
             within: self.within,
-            spans: vec![self.name.clone()],
+            spans,
             plate: Some(self.plate),
             ring: Some(self.marker),
             zoom: self.zoom,
@@ -419,8 +436,7 @@ impl TextRun {
 
     /// The signs a [large](crate::look::WorldText::BakedLarge) look hangs: the
     /// board's lines on its larger panel, and the floor on its elevator's
-    /// doors, the one place by it that takes a line this tall. The zones go
-    /// unnamed, as each lead's badge names its project.
+    /// doors, the one place by it that takes a line this tall.
     pub(crate) fn large_signs(
         board: &crate::neon_sign::BoardModel,
         layout: &crate::layout::SceneLayout,

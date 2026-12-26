@@ -26,8 +26,14 @@ URL = (
 )
 SHA256 = "d961c1b781627bf417f9b340693d64fc219e0113ad3a3af1a3424c7aa373ef79"
 W, H = 8, 16
-# ASCII, Latin, Greek and Cyrillic, punctuation.
-RANGES = [(0x20, 0x7E), (0xA0, 0x24F), (0x370, 0x4FF), (0x2010, 0x205E)]
+# ASCII, Latin, Greek and Cyrillic, punctuation, the icons' shapes.
+RANGES = [
+    (0x20, 0x7E),
+    (0xA0, 0x24F),
+    (0x370, 0x4FF),
+    (0x2010, 0x205E),
+    (0x25A0, 0x25FF),
+]
 
 
 def glyphs(bdf):

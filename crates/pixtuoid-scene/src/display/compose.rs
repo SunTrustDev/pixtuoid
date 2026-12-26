@@ -295,7 +295,14 @@ pub(crate) fn compose_at<'a>(
     };
     let (mut collected, mut host_text) = collect_pieces(inputs, outside);
     host_text.signs = if text == crate::look::WorldText::BakedLarge {
-        TextRun::large_signs(board, office.layout, frame.floor_place, theme)
+        let mut signs = TextRun::large_signs(board, office.layout, frame.floor_place, theme);
+        signs.extend(super::zones::large_names(
+            &frame.zones,
+            &frame.agents,
+            office.layout,
+            theme,
+        ));
+        signs
     } else {
         let mut signs = TextRun::signs(board, office.layout, frame.floor_place, theme);
         signs.extend(super::zones::names(
@@ -1385,7 +1392,7 @@ fn push_characters(
         let badge =
             crate::display::Badge::new((anchor, layout.text_area()), agent, &namesakes, theme);
         let badge = match text {
-            crate::look::WorldText::BakedLarge => badge.enlarged(agent),
+            crate::look::WorldText::BakedLarge => badge.enlarged(agent, theme),
             _ => badge,
         };
         let run = badge.run();

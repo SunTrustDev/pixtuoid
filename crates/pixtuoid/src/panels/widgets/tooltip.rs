@@ -334,6 +334,7 @@ mod tests {
         let ink = pixtuoid_scene::badge::badge_ink(agent, theme);
         super::Badge {
             zoom: 1,
+            starred: false,
             agent: agent.agent_id,
             at,
             within: BARE_OFFICE,

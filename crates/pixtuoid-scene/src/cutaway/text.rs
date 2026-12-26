@@ -263,26 +263,69 @@ pub(crate) fn paint(
         glyphs(cluster, n).map(move |(rows, n)| (large, rows, n))
     });
     for (large, rows, n) in drawn {
-        let mut dot = |dx: u16, dy: u16, side: u16| {
+        let (rows, side) = match &large {
+            Some(rows) => (&rows[..], 1),
+            None => (&rows[..], zoom),
+        };
+        paint_rows(pen, buf, (ArtPx(left), y), (rows, side), ink);
+        left = left.saturating_add(columns(n).0 * zoom);
+    }
+}
+
+/// The rows of ink `rows` from `(x, y)`, each pixel `side` art pixels a side.
+fn paint_rows(
+    pen: Pen,
+    buf: &mut RgbBuffer,
+    (x, y): (ArtPx, ArtPx),
+    (rows, side): (&[u8], u16),
+    ink: Rgb,
+) {
+    for (dy, bits) in (0u16..).zip(rows) {
+        for dx in (0..u8::BITS as u16).filter(|dx| bits & (LEFTMOST_PIXEL >> dx) != 0) {
             let at = ArtRect {
-                x: ArtPx(left.saturating_add(dx * side)),
+                x: ArtPx(x.0.saturating_add(dx * side)),
                 y: ArtPx(y.0.saturating_add(dy * side)),
                 w: ArtPx(side),
                 h: ArtPx(side),
             };
             pen.fill(buf, at, ink);
-        };
-        let (rows, side) = match &large {
-            Some(rows) => (&rows[..], 1),
-            None => (&rows[..], zoom),
-        };
-        for (dy, bits) in (0u16..).zip(rows) {
-            (0..u8::BITS as u16)
-                .filter(|dx| bits & (LEFTMOST_PIXEL >> dx) != 0)
-                .for_each(|dx| dot(dx, dy, side));
         }
-        left = left.saturating_add(columns(n).0 * zoom);
     }
+}
+
+/// The large face's own `icon`, for those a large look writes: the pack's
+/// four-pixel art, doubled, loses its shape.
+fn large_icon(icon: crate::display::Icon) -> Option<[u8; LARGE_H]> {
+    use crate::display::Icon as I;
+    let shape = match icon {
+        I::Alert | I::Running | I::RequiresAction => '\u{25cf}',
+        I::Idle => '\u{25cb}',
+        I::Up | I::NoUp => '\u{25b2}',
+        I::Down | I::NoDown => '\u{25bc}',
+        // Terminus has no star.
+        I::Star => {
+            return Some([
+                0,
+                0,
+                0,
+                0b0001_1000,
+                0b0001_1000,
+                0b0011_1100,
+                0b1111_1111,
+                0b0111_1110,
+                0b0011_1100,
+                0b0111_1110,
+                0b0110_0110,
+                0b0100_0010,
+                0,
+                0,
+                0,
+                0,
+            ]);
+        }
+        _ => return None,
+    };
+    drawn(TERMINUS, shape)
 }
 
 /// `icon`'s art from `pack` in the cell whose top-left is `(x, y)`, its
@@ -294,6 +337,10 @@ pub(crate) fn paint_icon(
     (pack, icon, zoom): (&crate::pack::OfficeArt, crate::display::Icon, u16),
     ink: Rgb,
 ) {
+    if let Some(rows) = large_icon(icon).filter(|_| zoom == crate::badge::LARGE_ZOOM) {
+        paint_rows(pen, buf, (x, y), (&rows, 1), ink);
+        return;
+    }
     let frame = pack
         .icon(icon)
         .recolorable_at(0)

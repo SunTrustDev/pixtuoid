@@ -160,9 +160,73 @@ pub(crate) fn names(
         .collect()
 }
 
+/// Rows a [`large_names`] line rises over its zone's edge: its foot clears
+/// the zone below's badges and its heads.
+const LARGE_NAME_RISE: u16 = 1;
+
+/// [`names`] to be read from across a room: a tab in the zone's colour on
+/// its near edge, as the badges of its first row hide its far one.
+pub(crate) fn large_names(
+    zones: &[Zone],
+    agents: &[AgentSlot],
+    layout: &SceneLayout,
+    theme: &Theme,
+) -> Vec<TextRun> {
+    (lain(zones, agents, layout).into_iter())
+        .filter_map(|Lain { zone, parts }| {
+            let filled = parts.iter().filter(|(_, filled)| *filled);
+            let (at, _) = filled.max_by_key(|(at, _)| at.width)?;
+            let name = format!(" {} ", zone.project);
+            let width = super::text::cells(&name) * crate::badge::LARGE_ZOOM;
+            // The corridor's runner covers what of a zone reaches past it.
+            let foot = at.bottom().min(layout.corridor.y);
+            Some(TextRun {
+                at: Point {
+                    x: at.x.min(layout.inner.right().saturating_sub(width)),
+                    y: foot.saturating_sub(LARGE_NAME_RISE),
+                },
+                align: Align::Left,
+                within: layout.text_area(),
+                spans: vec![TextSpan::new(name, crate::badge::badge_plate_colour(theme))],
+                plate: Some(zone_hue(zone.hue)),
+                ring: None,
+                zoom: crate::badge::LARGE_ZOOM,
+                role: TextRole::Zone,
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A name longer than its zone is wide still shows whole, on the room's
+    /// carpet rather than the corridor, whichever pod its project fills.
+    #[test]
+    fn a_large_name_stays_in_the_room() {
+        let viewport = crate::layout::Viewport::full(160, 90);
+        let layout = SceneLayout::compute(viewport, None, 0).expect("lays out");
+        let mut sitter = crate::character::test_support::make_slot_cwd("/a.jsonl", "/a", false);
+        let pods = layout.home_desks.len().div_ceil(POD_DESKS);
+        assert!(pods > 1, "premise: a zone at more than one place");
+        for index in 0..pods {
+            sitter.desk = Some(pixtuoid_core::state::FloorDesk::new(0, index * POD_DESKS));
+            let zone = Zone {
+                project: "Daniel Dreamstead I".into(),
+                hue: 0,
+                pods: vec![FloorPod { floor: 0, index }],
+            };
+            let agents = std::slice::from_ref(&sitter);
+            let runs = large_names(&[zone], agents, &layout, &crate::theme::NORMAL);
+            let [run] = runs.as_slice() else {
+                panic!("one zone, {} names", runs.len());
+            };
+            let width = crate::display::text::cells(&run.text()) * run.zoom;
+            assert!(run.at.x + width <= layout.inner.right(), "pod {index}");
+            assert!(run.at.y < layout.corridor.y, "pod {index}");
+        }
+    }
 
     fn at(x: u16, y: u16) -> Bounds {
         Bounds {
