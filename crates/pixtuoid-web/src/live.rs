@@ -202,6 +202,14 @@ impl LiveOffice {
         serde_json::to_string(&directory(self.remote.scene())).unwrap_or_default()
     }
 
+    /// Who stands on the frame on screen and where their badge hangs, in
+    /// units, for a host that writes the names in its own type, as JSON
+    /// `[{"id","name","project","lead","state","since_ms","x","y","w","h"}…]`,
+    /// `state` one of `idle`, `running` and `waiting`; empty during a slide.
+    pub fn people(&self, now_ms: f64) -> String {
+        serde_json::to_string(&self.on_frame(now_ms)).unwrap_or_default()
+    }
+
     /// What the thing at unit `(x, y)` of the frame on screen says of itself,
     /// as JSON `{"bg","ink","act","rows":[[{"text","color","bold"}…]…]}`, `act`
     /// whether a click there does something; `None` over the bare office.
@@ -248,6 +256,38 @@ impl LiveOffice {
 }
 
 impl LiveOffice {
+    fn on_frame(&self, now_ms: f64) -> Vec<Person> {
+        let now = pixtuoid_scene::anim::from_epoch_ms(now_ms);
+        let scene = self.remote.scene();
+        let Some(hits) = self.screen.shown().and_then(|shown| shown.hits()) else {
+            return Vec::new();
+        };
+        (scene.agents.values())
+            .filter_map(|slot| {
+                let plate = hits.badge(&slot.agent_id)?;
+                let since = now.duration_since(slot.state_started_at);
+                Some(Person {
+                    id: slot.agent_id.raw().to_string(),
+                    name: slot.label.to_string(),
+                    project: scene.project_of(slot).map(|project| project.to_string()),
+                    lead: slot.parent_id.is_none(),
+                    state: match slot.state {
+                        ActivityState::Idle => "idle",
+                        ActivityState::Running { .. } => "running",
+                        ActivityState::RequiresAction { .. } => "waiting",
+                    },
+                    since_ms: since.map_or(0, |held| {
+                        u64::try_from(held.as_millis()).unwrap_or(u64::MAX)
+                    }),
+                    x: plate.x,
+                    y: plate.y,
+                    w: plate.width,
+                    h: plate.height,
+                })
+            })
+            .collect()
+    }
+
     fn on_screen(clock: ScreenClock) -> Result<Self, PackError> {
         #[cfg(target_arch = "wasm32")]
         pixtuoid_scene::localclock::read_viewer_offset_with(super::page_offset);
@@ -323,6 +363,20 @@ fn directory(scene: &SceneState) -> Vec<FloorRow> {
             projects: projects.into_values().collect(),
         })
         .collect()
+}
+
+#[derive(Serialize)]
+struct Person {
+    id: String,
+    name: String,
+    project: Option<String>,
+    lead: bool,
+    state: &'static str,
+    since_ms: u64,
+    x: u16,
+    y: u16,
+    w: u16,
+    h: u16,
 }
 
 #[derive(Serialize)]
@@ -415,6 +469,15 @@ mod tests {
             .filter_map(|(x, y)| office.tooltip(x, y, NOW_MS))
             .any(|tip| tip.contains("Fix the build"));
         assert!(said, "no unit of the frame names the agent");
+
+        let people = office.on_frame(NOW_MS + 5_000.0);
+        let [person] = people.as_slice() else {
+            panic!("one agent, {} badges", people.len());
+        };
+        assert_eq!(person.name, "om·Fix the build");
+        assert!(person.lead);
+        assert_eq!((person.state, person.since_ms), ("idle", 5_000));
+        assert!(person.w > 0 && person.x + person.w <= 240);
         let _: SystemTime = now;
     }
 }
