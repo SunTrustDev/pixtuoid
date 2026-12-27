@@ -5,6 +5,7 @@
 use std::time::{Duration, SystemTime};
 
 use super::{Canvas, GridInk, large_cell, paint_ink, paint_large_grid};
+use crate::brief::spent;
 use crate::display::cells::CellGrid;
 use crate::display::face::large_glyph;
 use crate::display::text::cells;
@@ -371,16 +372,6 @@ fn cut(text: &str, room: i32) -> String {
     cut
 }
 
-/// `ms` as hours and minutes, or minutes alone under an hour.
-pub(crate) fn spent(ms: u64) -> String {
-    let mins = ms / MINUTE_MS;
-    match (mins / HOUR_MINS, mins % HOUR_MINS) {
-        (0, mins) => format!("{mins}m"),
-        (hours, 0) => format!("{hours}h"),
-        (hours, mins) => format!("{hours}h {mins}m"),
-    }
-}
-
 fn at_ms(ms: u64) -> SystemTime {
     SystemTime::UNIX_EPOCH + Duration::from_millis(ms)
 }
@@ -466,14 +457,5 @@ mod tests {
         assert_eq!(cut("FleetArt", 8), "FleetArt");
         assert_eq!(cut("FleetArtist", 8), "FleetAr…");
         assert_eq!(cut("FleetArt", 0), "");
-    }
-
-    #[test]
-    fn time_spent_reads_in_hours_and_minutes() {
-        let mins = |n: u64| spent(n * MINUTE_MS);
-        assert_eq!(
-            [mins(0), mins(42), mins(120), mins(200)],
-            ["0m", "42m", "2h", "3h 20m"]
-        );
     }
 }

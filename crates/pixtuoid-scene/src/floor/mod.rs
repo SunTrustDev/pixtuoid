@@ -796,6 +796,8 @@ pub(crate) fn step_floor(
         world.conditions.motion,
         world.now,
     );
+    // A briefing holds still.
+    let roll = roll.filter(|_| world.scene.brief().is_none());
     let rolling = roll.as_ref().is_some_and(|roll| roll.contains(&world.now));
     fctx.off_beat = rolling
         || crate::signals::moves(&frame, world.now)
@@ -1270,12 +1272,19 @@ pub struct FloorScene {
     scene: SceneState,
     floor_place: FloorPlace,
     floor_seed: u64,
+    /// The whole office's, where its host has signals of it.
+    brief: Option<crate::brief::Brief>,
 }
 
 impl FloorScene {
     /// The projected scene.
     pub(crate) fn scene(&self) -> &SceneState {
         &self.scene
+    }
+
+    /// What the whole office comes to, of which this floor is a part.
+    pub(crate) fn brief(&self) -> Option<&crate::brief::Brief> {
+        self.brief.as_ref()
     }
 
     /// Where its floor stands.
@@ -1318,6 +1327,7 @@ pub fn project_floor_scene(scene: &SceneState, floor_idx: usize) -> FloorScene {
             floors: num_floors(scene).max(floor_idx + 1),
         },
         floor_seed: floor_seed(floor_idx),
+        brief: (*scene.signals != Default::default()).then(|| crate::brief::Brief::of(scene)),
     }
 }
 

@@ -8,12 +8,13 @@ use pixtuoid_core::{AgentId, AgentSlot, SceneState};
 
 use super::ink::{LINE, Rect, boxed, dot, drawn, fill, greyed, outlined, stamp, trimmed};
 use super::plan::Stature;
-use super::turn::Turn;
+use crate::brief::LOST_FROM;
 use crate::character::{SHIRT_KEY, SKIN_KEY, SpritePose, agent_overrides, work_glow_tint};
 use crate::pack::{OfficeArt, Piece};
 use crate::signals::art;
 use crate::sprite::{Frame, Rgb, RgbBuffer};
 use crate::theme::Theme;
+use crate::turn::Turn;
 
 /// What an agent is seen doing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,9 +42,6 @@ pub(super) struct Mood {
     pub(super) lost: bool,
 }
 
-/// The calls failed in a row that make one lost.
-const LOST_FROM: u32 = 4;
-
 impl Mood {
     pub(super) fn of(
         agent: &AgentSlot,
@@ -52,7 +50,7 @@ impl Mood {
         ms: u64,
     ) -> Self {
         let wait = signals.and_then(|s| s.wait.as_ref());
-        let turn = Turn::of(agent, signals, ms);
+        let turn = Turn::of(agent, signals).filter(|turn| turn.due(ms));
         let act = match (wait, work_glow_tint(agent, &theme.tool_glow)) {
             _ if turn.is_some_and(|turn| turn.asks) => Act::Asks,
             (Some(wait), _) if wait.idle => Act::Forgotten,
@@ -67,11 +65,6 @@ impl Mood {
             failing: failing.is_some(),
             lost: failing.is_some_and(|f| f.times >= LOST_FROM),
         }
-    }
-
-    /// Whether somebody has to look at it, short of answering it.
-    pub(super) fn stuck(self) -> bool {
-        self.act == Act::Forgotten || (self.lost && !matches!(self.act, Act::Asks | Act::Done))
     }
 }
 

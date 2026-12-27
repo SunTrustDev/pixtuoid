@@ -23,9 +23,11 @@ use std::time::SystemTime;
 
 use pixtuoid_core::{AgentId, SceneState};
 
+use crate::brief::{Brief, Trouble};
 use crate::pack::OfficeArt;
 use crate::sprite::RgbBuffer;
 use crate::theme::Theme;
+use crate::turn::turns;
 
 mod climbers;
 mod ink;
@@ -36,16 +38,14 @@ mod shell;
 mod sky;
 #[cfg(test)]
 mod tests;
-mod turn;
 
-pub use turn::first_in_line;
+pub use crate::turn::first_in_line;
 
 use live::{Counts, Elevator, Props};
 use people::{Act, Mood, People, Sitter};
 use plan::{Plan, Seating};
 use shell::Shell;
 use sky::Backdrop;
-use turn::turns;
 
 /// The company's building, drawn a picture at a time.
 #[derive(Debug)]
@@ -135,7 +135,9 @@ impl Building {
             Some(Mood::of(agent, scene.signals.agents.get(&id), theme, ms))
         };
         let (stature, name_over) = (plan.fit.stature, plan.fit.name_over);
-        let turns = turns(scene, ms);
+        let brief = Brief::of(scene);
+        let mut turns = turns(scene);
+        turns.retain(|turn| turn.due(ms));
         let turn_of = |id: AgentId| turns.iter().find(|turn| turn.id == id).copied();
         // A light over one desk is its own: whoever sits beside it, on another
         // session or another project, keeps the room's.
@@ -182,30 +184,14 @@ impl Building {
             let end = room.at.right() - ink::GLYPH_W;
             trays.extend(room.more.iter().map(|&id| (id, (end, floor - tray.1))));
         }
-        let mut counts = Counts {
+        let counts = Counts {
+            working: brief.working,
+            stuck: brief.count(Trouble::Stuck),
+            failing: brief.count(Trouble::Failing),
             offline: self.offline,
-            ..Counts::default()
         };
-        for id in plan::present(scene).map(|agent| agent.agent_id) {
-            match mood(id) {
-                Some(mood) if mood.stuck() => counts.stuck += 1,
-                Some(Mood {
-                    act: Act::Works(_) | Act::Waits,
-                    ..
-                }) => counts.working += 1,
-                _ => {}
-            }
-        }
         let cups = live::cups(&scene.signals, now);
-        let next = turns.first().and_then(|turn| {
-            let project = scene.project_of(scene.agents.get(&turn.id)?);
-            Some(live::Next {
-                turn: *turn,
-                project: plan::name_of(project.as_ref()).to_owned(),
-                others: turns.len() - 1,
-            })
-        });
-        live::roof(buf, &plan, (counts, next.as_ref(), cups), ms);
+        live::roof(buf, &plan, (counts, brief.next(ms), cups), ms);
         live::chosen(buf, &plan, self.selected);
         (self.props).notes(buf, &scene.signals, &trays, ms);
         self.plan = Some(plan);

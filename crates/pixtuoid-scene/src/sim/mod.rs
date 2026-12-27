@@ -359,7 +359,10 @@ pub(crate) fn sim_step(stores: &mut SimStores<'_>, inputs: SimInputs<'_>) -> Sim
         }
     }
     let neon = stores.neon.tick(
-        crate::neon_sign::OfficeMood::of(crate::tally::scene_stats(scene)),
+        floor_scene.brief().map_or_else(
+            || crate::neon_sign::OfficeMood::of(crate::tally::scene_stats(scene)),
+            |brief| brief.mood(crate::anim::epoch_ms(now)),
+        ),
         stores.vacancy_dim.dimmed(),
         timing,
     );

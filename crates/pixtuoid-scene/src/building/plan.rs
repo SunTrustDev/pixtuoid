@@ -7,6 +7,7 @@ use std::sync::Arc;
 use pixtuoid_core::{AgentId, AgentSlot, SceneState};
 
 use super::ink::{GLYPH_W, Rect};
+use crate::brief::name_of;
 use crate::display::text::cells;
 use crate::display::zone_hue;
 use crate::nameplate::Nameplate;
@@ -494,10 +495,6 @@ fn rooms(
             }
         })
         .collect()
-}
-
-pub(super) fn name_of(project: Option<&Arc<str>>) -> &str {
-    project.map_or("Agents", |name| name)
 }
 
 /// The colour of `project`'s zone.

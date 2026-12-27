@@ -13,9 +13,12 @@ use std::time::SystemTime;
 
 use crate::sprite::Rgb;
 use pixtuoid_core::SceneState;
+use pixtuoid_core::signals::Signals;
 use pixtuoid_core::state::DaemonState;
 
+use crate::brief::{Brief, Trouble};
 use crate::display::{Content, Icon};
+use crate::nameplate::Nameplate;
 use crate::tally::{StateCounts, scene_stats, today_headline};
 use crate::theme::Theme;
 
@@ -566,16 +569,93 @@ pub fn build_board(
     }
 }
 
+/// The board of an office whose host has signals of it: a question of the user's
+/// a line. Does anybody need me? Is anything wrong? Does anything get done?
+fn brief_board(brief: &Brief, signals: &Signals, now: SystemTime) -> BoardModel {
+    let cells = usize::from(crate::layout::NEON_PANEL_INNER_W);
+    let ms = crate::anim::epoch_ms(now);
+    let brand = match brief.next(ms) {
+        Some((turn, project, others)) => {
+            let more = if others > 0 {
+                format!(" +{others}")
+            } else {
+                String::new()
+            };
+            let says = turn.says(project, ms, cells - more.len());
+            BoardSegment::new(says + &more, BoardTone::RequiresAction)
+        }
+        None => BoardSegment::new("Nobody needs you", BoardTone::Running),
+    };
+    let context = match crate::brief::shipped(signals, now) {
+        Some((count, ago_ms)) => {
+            let last = if ago_ms < 60_000 {
+                "just now".to_owned()
+            } else {
+                format!("{} ago", crate::brief::spent(ago_ms))
+            };
+            format!("{count} shipped, last {last}")
+        }
+        None => "Nothing shipped today".to_owned(),
+    };
+    BoardModel {
+        brand,
+        star: Vec::new(),
+        mood: brief_work(brief, cells),
+        context: vec![BoardSegment::new(context, BoardTone::Idle)],
+    }
+}
+
+/// Who works and who is in trouble, by its project's name where it is one.
+fn brief_work(brief: &Brief, cells: usize) -> Vec<BoardSegment> {
+    let tone = if brief.working > 0 {
+        BoardTone::Running
+    } else {
+        BoardTone::Idle
+    };
+    let working = format!("{} working", brief.working);
+    let word = |trouble| match trouble {
+        Trouble::Stuck => " stuck",
+        Trouble::Failing => " failing",
+    };
+    if let Some((trouble, project)) = brief.only_trouble() {
+        let word = word(trouble);
+        let left = cells.saturating_sub(working.len() + 2 + word.len());
+        let name = Nameplate::bare(project);
+        let name = name.fit(u16::try_from(left).unwrap_or(0));
+        let says = format!("  {}{word}", name.trim_end());
+        return vec![
+            BoardSegment::new(working, tone),
+            BoardSegment::new(says, BoardTone::Warn),
+        ];
+    }
+    let mut segs = vec![BoardSegment::new(working, tone)];
+    for trouble in [Trouble::Stuck, Trouble::Failing] {
+        let count = brief.count(trouble);
+        if count > 0 {
+            let says = format!("  {count}{}", word(trouble));
+            segs.push(BoardSegment::new(says, BoardTone::Warn));
+        }
+    }
+    if segs_cells(&segs) > cells {
+        segs[0] = BoardSegment::new(format!("{} work", brief.working), tone);
+    }
+    segs
+}
+
 /// The wall board every painter shows over `drawn`, the floor it draws: that
 /// floor's tally, uptime and place among the building's floors (none in a
 /// one-floor office), and the office's `gateway`
-/// ([`office_gateway`](crate::tally::office_gateway)).
+/// ([`office_gateway`](crate::tally::office_gateway)); or the whole office's
+/// briefing, where its host has signals of it.
 pub(crate) fn wall_board(
     drawn: &crate::floor::FloorScene,
     gateway: Option<DaemonState>,
     motion: crate::anim::Motion,
     now: SystemTime,
 ) -> BoardModel {
+    if let Some(brief) = drawn.brief() {
+        return brief_board(brief, &drawn.scene().signals, now);
+    }
     let place = drawn.floor_place();
     let drawn = drawn.scene();
     let headline = drawn.today.and_then(today_headline);
@@ -621,7 +701,7 @@ impl BoardModel {
             zoom: 1,
             role,
         };
-        vec![
+        let mut runs = vec![
             run(
                 line(0),
                 Align::Left,
@@ -649,7 +729,10 @@ impl BoardModel {
                 self.context.iter().map(span).collect(),
                 TextRole::Board,
             ),
-        ]
+        ];
+        // A briefing has none, nor anything a click there would open.
+        runs.retain(|run| !run.spans.is_empty());
+        runs
     }
 }
 
@@ -657,6 +740,7 @@ impl BoardModel {
 mod tests {
     use super::*;
     use crate::anim::Motion;
+    use pixtuoid_core::signals::{AgentSignals, Failing, Wait, WaitKind, Win, WinKind};
     use pixtuoid_core::state::Today;
 
     /// Every face L2 can show — tally, persona, each drum glyph mid-roll — is
@@ -1324,5 +1408,111 @@ mod tests {
         let row = board_of(Some(Today::new(day, 1_200_000, 38)));
         assert_eq!(row, "up <1m  1.2M tokens");
         assert_eq!(board_of(None), "up <1m");
+    }
+
+    /// The briefing of two projects: `signals` for each of its four agents.
+    fn briefed(signals: [AgentSignals; 4], wins: Vec<Win>) -> [String; 3] {
+        let mut scene = SceneState::uniform(4);
+        for (n, signals) in signals.into_iter().enumerate() {
+            let project = if n < 2 {
+                "Daniel Dreamstead I"
+            } else {
+                "M2Core"
+            };
+            let mut slot = crate::character::test_support::make_slot_cwd(
+                &format!("/{n}.jsonl"),
+                &format!("/work/{project}"),
+                false,
+            );
+            slot.project = Some(project.into());
+            // One a floor: the briefing is of them all.
+            slot.desk = Some(pixtuoid_core::state::FloorDesk::new(n, 0));
+            std::sync::Arc::make_mut(&mut scene.signals)
+                .agents
+                .insert(slot.agent_id, signals);
+            scene.agents.insert(slot.agent_id, slot);
+        }
+        std::sync::Arc::make_mut(&mut scene.signals).wins = wins;
+        let drawn = crate::floor::project_floor_scene(&scene, 0);
+        let board = wall_board(&drawn, None, Motion::Full, at_noon());
+        assert!(board.star.is_empty());
+        let rows = [
+            board.brand.text().to_owned(),
+            text_of(&board.mood),
+            text_of(&board.context),
+        ];
+        for row in &rows {
+            assert!(
+                row.chars().count() <= usize::from(crate::layout::NEON_PANEL_INNER_W),
+                "{row:?}"
+            );
+        }
+        rows
+    }
+
+    fn at_noon() -> SystemTime {
+        crate::localclock::at_hour(12)
+    }
+
+    fn noon_less(minutes: u64) -> u64 {
+        crate::anim::epoch_ms(at_noon()) - minutes * 60_000
+    }
+
+    fn waits(kind: WaitKind, minutes: u64, idle: bool) -> AgentSignals {
+        AgentSignals {
+            wait: Some(Wait {
+                kind,
+                since_ms: noon_less(minutes),
+                idle,
+            }),
+            ..AgentSignals::default()
+        }
+    }
+
+    #[test]
+    fn a_briefing_says_who_needs_the_user_what_is_wrong_and_what_shipped() {
+        let done = |minutes| AgentSignals {
+            done_ms: Some(noon_less(minutes)),
+            ..AgentSignals::default()
+        };
+        let failing = AgentSignals {
+            failing: Some(Failing {
+                times: 6,
+                since_ms: noon_less(9),
+            }),
+            ..waits(WaitKind::Job, 1, false)
+        };
+        let win = |minutes| Win {
+            id: minutes,
+            project: "M2Core".to_owned(),
+            kind: WinKind::Push,
+            at_ms: noon_less(minutes),
+            title: String::new(),
+        };
+        let works = || waits(WaitKind::Agent, 1, false);
+        assert_eq!(
+            briefed([works(), works(), works(), done(1)], Vec::new()),
+            ["Nobody needs you", "3 working", "Nothing shipped today"]
+        );
+        // Yesterday's win is not today's.
+        assert_eq!(
+            briefed(
+                [done(200), works(), done(5), failing.clone()],
+                vec![win(13 * 60), win(90), win(12)]
+            ),
+            [
+                "Daniel: your turn 3h 20m +1".to_owned(),
+                "1 working  M2Core failing".to_owned(),
+                "2 shipped, last 12m ago".to_owned()
+            ]
+        );
+        let stuck = || waits(WaitKind::Agent, 30, true);
+        assert_eq!(
+            briefed(
+                [stuck(), stuck(), waits(WaitKind::User, 3, false), failing],
+                Vec::new()
+            )[..2],
+            ["M2Core asks you 3m", "0 work  2 stuck  1 failing"]
+        );
     }
 }

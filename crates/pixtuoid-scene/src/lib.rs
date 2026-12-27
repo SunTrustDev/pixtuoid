@@ -36,6 +36,7 @@ pub mod anim;
 pub(crate) mod atmosphere;
 pub mod audio;
 pub mod badge;
+pub(crate) mod brief;
 pub mod building;
 pub(crate) mod cached_layer;
 pub(crate) mod celestial;
@@ -104,6 +105,7 @@ pub mod theme;
 pub mod token_meter;
 #[doc(hidden)]
 pub mod tooltip;
+pub(crate) mod turn;
 pub mod walk;
 pub mod walkable;
 

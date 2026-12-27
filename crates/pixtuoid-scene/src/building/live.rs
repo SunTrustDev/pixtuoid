@@ -11,13 +11,12 @@ use super::ink::{
     GLYPH_W, LINE, LINE_H, Rect, boxed, drawn, fill, outlined, ring, stamp, text_w, write,
 };
 use super::plan::{BAND_H, BASEMENT_H, MORE_W, Plan, Room, SHAFT_W, SLAB_H, Stature, hue_of};
-use super::turn::Turn;
 use crate::anim::Easing;
-use crate::nameplate::Nameplate;
 use crate::signals::art;
 use crate::signals::rooms::{Rack, rack, trophy};
 use crate::sprite::{Frame, Rgb, RgbBuffer};
 use crate::theme::Theme;
+use crate::turn::Turn;
 
 /// What the user has to answer.
 const ALARM: Rgb = Rgb::from_u32(0xff_dc28);
@@ -88,7 +87,7 @@ fn wash(buf: &mut RgbBuffer, r: Rect, ink: Rgb, share: f32) {
 pub(super) fn call(buf: &mut RgbBuffer, bay: Rect, turn: Turn, first: bool, ms: u64) {
     let dims = if first { DIMS * (1.0 - pulse(ms)) } else { 0.0 };
     let ink = if turn.asks { ALARM } else { DONE };
-    light(buf, bay, ink, turn.loudness() * (1.0 - dims));
+    light(buf, bay, ink, turn.loudness(ms) * (1.0 - dims));
 }
 
 /// The red light over one whose calls keep failing.
@@ -322,6 +321,7 @@ impl Props {
 pub(super) struct Counts {
     pub(super) working: usize,
     pub(super) stuck: usize,
+    pub(super) failing: usize,
     /// Nobody answers for the company: its counts are old.
     pub(super) offline: bool,
 }
@@ -359,6 +359,9 @@ impl Counts {
             if self.stuck > 0 {
                 words.push((word(self.stuck, "stuck", "stuck"), STUCK));
             }
+            if self.failing > 0 {
+                words.push((word(self.failing, "failing", "fail"), TROUBLE));
+            }
             words
         };
         let long = say(true);
@@ -370,39 +373,16 @@ impl Counts {
     }
 }
 
-/// Whom the user is to see to next.
-#[derive(Debug)]
-pub(super) struct Next {
-    pub(super) turn: Turn,
-    pub(super) project: String,
-    /// How many wait after it.
-    pub(super) others: usize,
-}
-
-impl Next {
-    /// The sign's words in `w`: the project's name is cut to what the rest leaves.
-    fn words(&self, w: i32) -> Vec<(String, Rgb)> {
-        let (says, ink) = if self.turn.asks {
-            (" asks you", ALARM)
-        } else {
-            (": your turn", DONE)
-        };
-        let mut words = Vec::new();
-        if self.others > 0 {
-            words.push((format!("+{}", self.others), NOBODY));
-        }
-        let mut says = says.to_owned();
-        if self.turn.for_ms >= 60_000 {
-            says.push(' ');
-            says.push_str(&crate::cutaway::replay::spent(self.turn.for_ms));
-        }
-        let others = words.iter().map(|(word, _)| text_w(word) + WORD_GAP);
-        let left = (w - others.sum::<i32>() - text_w(&says)) / GLYPH_W;
-        let name = Nameplate::bare(&self.project);
-        let name = name.fit(u16::try_from(left).unwrap_or(0));
-        words.insert(0, (format!("{}{says}", name.trim_end()), ink));
-        words
-    }
+/// The sign's words in `w` for the one the user is to see to first: whose turn,
+/// their project, and how many wait after them.
+fn next_words((turn, project, others): (Turn, &str, usize), w: i32, ms: u64) -> Vec<(String, Rgb)> {
+    let more = (others > 0).then(|| (format!("+{others}"), NOBODY));
+    let taken: i32 = more.iter().map(|(word, _)| text_w(word) + WORD_GAP).sum();
+    let cells = usize::try_from((w - taken) / GLYPH_W).unwrap_or(0);
+    let ink = if turn.asks { ALARM } else { DONE };
+    std::iter::once((turn.says(project, ms, cells), ink))
+        .chain(more)
+        .collect()
 }
 
 /// The columns between two words of the sign.
@@ -418,7 +398,7 @@ fn words_w(words: &[(String, Rgb)]) -> i32 {
 pub(super) fn roof(
     buf: &mut RgbBuffer,
     plan: &Plan,
-    (counts, next, cups): (Counts, Option<&Next>, usize),
+    (counts, next, cups): (Counts, Option<(Turn, &str, usize)>, usize),
     ms: u64,
 ) {
     let tower = plan.tower;
@@ -444,7 +424,7 @@ pub(super) fn roof(
     let room = tower.w - 2 * (POLE.0 + FLAG_SIZE.0);
     let within = room - 2 * GLYPH_W;
     let words = match next.filter(|_| !counts.offline) {
-        Some(next) => next.words(within),
+        Some(next) => next_words(next, within, ms),
         None => counts.words(within),
     };
     let w = words_w(&words) + 2 * GLYPH_W;

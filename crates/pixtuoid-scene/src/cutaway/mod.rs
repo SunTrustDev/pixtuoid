@@ -16,7 +16,7 @@ pub(crate) mod light;
 #[doc(hidden)]
 pub mod paint;
 pub(crate) mod pen;
-pub(crate) mod replay;
+mod replay;
 pub(crate) mod shade;
 pub(crate) mod text;
 #[doc(hidden)]
