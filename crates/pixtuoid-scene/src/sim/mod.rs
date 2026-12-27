@@ -279,6 +279,9 @@ pub struct SimFrame {
     pub(crate) neon_stutter: bool,
     /// In-progress speech bubbles after this tick's venue update.
     pub(crate) chitchat_bubbles: Vec<ChitchatBubble>,
+    /// Who stands at somebody's desk or sits in a meeting, close enough for
+    /// their names and words to need room.
+    pub(crate) gathered: Vec<AgentId>,
     /// Agents observed walking back with coffee this tick — the caller
     /// persists them into its `CoffeeState`.
     pub(crate) new_coffee_carriers: Vec<AgentId>,
@@ -361,6 +364,20 @@ pub(crate) fn sim_step(stores: &mut SimStores<'_>, inputs: SimInputs<'_>) -> Sim
         timing,
     );
 
+    crate::walk::errand::plan(
+        crate::walk::errand::Floor {
+            scene,
+            layout,
+            history: stores.history,
+            now,
+        },
+        stores.walks,
+        &mut crate::walk::Planner {
+            router: &mut *stores.router,
+            motion: conditions.motion,
+        },
+    );
+
     // The AUTHORITATIVE pose derivation, ONCE per frame: it runs the
     // advance_wander / walk_path / history side effects, and placement
     // resolution below looks the result up instead of re-deriving. The
@@ -399,15 +416,26 @@ pub(crate) fn sim_step(stores: &mut SimStores<'_>, inputs: SimInputs<'_>) -> Sim
         })
         .collect();
 
-    let (characters, waypoint_visitors, new_coffee_carriers, occupied_waypoints) =
+    let (characters, mut waypoint_visitors, new_coffee_carriers, occupied_waypoints) =
         resolve_characters(&agents, &poses, layout, pack, coffee, timing.beat);
 
-    let chitchat_bubbles = chitchat::update_and_collect(
+    let errand_of = |id: &AgentId| stores.walks.get(id).and_then(|w| w.errand.as_ref());
+    // A meeting has its own words.
+    waypoint_visitors.retain(|v| errand_of(&v.agent_id).is_none());
+    let mut chitchat_bubbles = chitchat::update_and_collect(
         stores.chitchat,
         floor_scene.floor_place().index(),
         &waypoint_visitors,
         now,
     );
+    let gathered: Vec<AgentId> = (agents.iter())
+        .map(|a| a.agent_id)
+        .filter(|id| errand_of(id).is_some_and(|e| e.is_there()))
+        .collect();
+    chitchat_bubbles.extend(gathered.iter().filter_map(|&speaker| {
+        let text = errand_of(&speaker)?.says()?.clone();
+        Some(ChitchatBubble { text, speaker })
+    }));
     let mut ground = Ground {
         layout,
         planner: crate::walk::Planner {
@@ -450,6 +478,7 @@ pub(crate) fn sim_step(stores: &mut SimStores<'_>, inputs: SimInputs<'_>) -> Sim
         neon,
         neon_stutter: stores.neon.stutters(),
         chitchat_bubbles,
+        gathered,
         new_coffee_carriers,
         occupied_waypoints,
         pet,

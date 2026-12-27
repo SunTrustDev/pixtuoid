@@ -6,6 +6,7 @@
 use crate::pack::Piece as PackPiece;
 use crate::pack::{Desk, DeskProp, OfficeArt};
 
+use super::crowd::{self, Said};
 use super::{
     Art, DisplayList, Figure, Flip, Layer, LightPiece, Piece, PieceKind, Screen, Span, StoodProp,
     depth_sort, fingerprint,
@@ -354,30 +355,60 @@ pub(crate) fn compose_at<'a>(
     }
 }
 
-/// Each chitchat bubble over its speaker's badge among `badges`; returns
-/// them, as queued.
+/// Each chitchat bubble over its speaker's badge among `badges`, but those of
+/// whom has `said` theirs in company; returns them all, as queued.
 fn push_bubbles(
     frame: &SimFrame,
     office: Office<'_>,
     badges: &[crate::display::Badge],
+    said: Said,
     order: &mut Vec<(Span, PieceKind)>,
 ) -> Vec<TextRun> {
     let pen = Pen::for_pack(office.scale, office.pack);
-    let bubbles: Vec<TextRun> = frame
+    let mut bubbles: Vec<TextRun> = frame
         .chitchat_bubbles
         .iter()
+        .filter(|bubble| !frame.gathered.contains(&bubble.speaker))
         .filter_map(|bubble| {
             let badge = badges.iter().find(|b| b.agent == bubble.speaker)?;
             Some(TextRun::bubble(bubble, badge, office.theme))
         })
+        .flatten()
         .collect();
+    bubbles.extend(said.lines);
     order.extend(bubbles.iter().map(|run| {
         (
             topmost_span(run_rect(run, pen), pen),
             PieceKind::Text { run: run.clone() },
         )
     }));
+    order.extend(said.tails);
     bubbles
+}
+
+/// [Part](crowd::part) the names of the gathered, in `badges` and in the pieces
+/// `order` queues for them.
+fn part_badges(
+    frame: &SimFrame,
+    office: Office<'_>,
+    text: crate::look::WorldText,
+    (order, badges): (&mut [(Span, PieceKind)], &mut [crate::display::Badge]),
+) -> Said {
+    let said = crowd::part(frame, office, text, badges);
+    if frame.gathered.is_empty() {
+        return said;
+    }
+    let pen = Pen::for_pack(office.scale, office.pack);
+    for (span, kind) in order {
+        if let PieceKind::Text { run } = kind
+            && let crate::display::TextRole::Badge(id) = run.role
+            && let Some(badge) = badges.iter().find(|b| b.agent == id && b.at != run.at)
+        {
+            run.at = badge.at;
+            *span = topmost_span(badge_plate(run, pen), pen);
+        }
+    }
+    said
 }
 
 /// The pet and the gateway mascots, each a figure sorted on the row the sim
@@ -727,8 +758,9 @@ fn collect_pieces(
     );
     let mut badges = Vec::new();
     let carried = push_characters(frame, office, text, (&mut order, &mut badges));
+    let said = part_badges(frame, office, text, (&mut order, &mut badges));
     let host_text = crate::display::text::HostRuns {
-        bubbles: push_bubbles(frame, office, &badges, &mut order),
+        bubbles: push_bubbles(frame, office, &badges, said, &mut order),
         badges: badges.into(),
         ..Default::default()
     };

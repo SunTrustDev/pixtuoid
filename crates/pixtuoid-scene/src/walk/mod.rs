@@ -20,6 +20,9 @@ use crate::pose::{
 };
 use crate::pose::{desk_leg_endpoint, route_jittered};
 
+pub(crate) mod errand;
+use errand::Errand;
+
 /// Phase the wander cycle is currently in for a given agent.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum WanderPhase {
@@ -170,6 +173,12 @@ pub struct WalkState {
     /// Lifted by a pointer, and walking home after: overrides the wander and
     /// the state's pose until it arrives.
     pub(crate) lifted: Option<Lifted>,
+
+    /// Out because of what it wrote: overrides the wander and the state's pose
+    /// until it is home.
+    pub(crate) errand: Option<Errand>,
+    /// When it was last home from an errand.
+    pub(crate) errand_home_at: Option<SystemTime>,
 }
 
 /// An agent a pointer lifted.
@@ -204,6 +213,8 @@ impl Default for WalkState {
             },
             walk_path: None,
             lifted: None,
+            errand: None,
+            errand_home_at: None,
         }
     }
 }
@@ -230,20 +241,34 @@ impl WalkState {
 
     /// In a pointer's hand, its feet at `at`.
     pub(crate) fn carry(&mut self, at: Point) {
+        self.errand = None;
         self.lifted = Some(Lifted::Held(at));
     }
 
     /// Set down at `at`, to walk home from there.
     pub(crate) fn set_down(&mut self, at: Point) {
+        self.errand = None;
         self.lifted = Some(Lifted::Dropped(at));
     }
 
+    /// Out of its wander, which restarts seated from `now`, so the timeline it
+    /// missed cannot teleport it.
+    pub(crate) fn leave_wander(&mut self, now: SystemTime) {
+        self.snap_back = None;
+        self.wander.phase = WanderPhase::Seated;
+        self.wander.phase_started_at = now;
+        self.wander.last_advanced_at = now;
+        self.wander.target.kind = WanderKind::Aimless;
+    }
+
     /// On a new layout: fresh, as a floor fitted there directly finds it, but
-    /// for where a pointer holds or set it down, which is the pointer's.
+    /// for where a pointer holds or set it down, which is the pointer's, and
+    /// how lately it was out, so a resize sends nobody out twice.
     pub(crate) fn relaid(&mut self) {
         let lifted = self.lifted.take().filter(|l| !matches!(l, Lifted::Home(_)));
         *self = Self {
             lifted,
+            errand_home_at: self.errand_home_at,
             ..Self::default()
         };
     }
@@ -474,11 +499,9 @@ fn sit_down(walk: &mut WalkState, walk_total: u64) {
 /// offset is a genuine step-aside queue there.
 fn spot_claims(walks: &HashMap<AgentId, WalkState>, exclude: AgentId) -> SpotClaims {
     let mut claims = SpotClaims::default();
-    for (id, walk) in walks {
-        if *id == exclude || matches!(walk.wander.phase, WanderPhase::Seated) {
-            continue;
-        }
-        if let WanderKind::Named { wp_idx, kind, .. } = walk.wander.target.kind
+    let others = walks.iter().filter(|(id, _)| **id != exclude);
+    for target in others.flat_map(|(_, walk)| errand::claims(walk)) {
+        if let WanderKind::Named { wp_idx, kind, .. } = target.kind
             && crate::layout::furniture_def(kind.furniture()).exclusive
         {
             claims.claim(wp_idx);

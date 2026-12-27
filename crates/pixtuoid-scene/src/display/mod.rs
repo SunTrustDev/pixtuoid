@@ -5,6 +5,7 @@
 mod backdrop;
 pub mod cells;
 pub(crate) mod compose;
+mod crowd;
 pub(crate) mod effects;
 mod hover;
 mod icon;

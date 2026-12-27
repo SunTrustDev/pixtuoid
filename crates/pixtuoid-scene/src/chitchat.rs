@@ -2,12 +2,17 @@
 //! a social venue: either a single social waypoint or a whole meeting room, so a
 //! room hosts one GROUP conversation rather than a pile of independent pairs.
 //! Conversations are N-way, the speaker rotating round-robin each turn.
+//!
+//! Those who came for what they really wrote ([`errand`](crate::walk::errand))
+//! say that instead, in the same bubble.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use pixtuoid_core::AgentId;
 
+use crate::display::text::{cells, clusters};
 use crate::layout::WaypointKind;
 
 /// Total duration of a single chitchat exchange — the speaking turns fill it
@@ -222,11 +227,90 @@ pub(crate) fn supports_chitchat(kind: WaypointKind) -> bool {
     chitchat_venue(kind) != ChitchatVenue::None
 }
 
+/// The cells a line of real words takes at most: short enough to read across a
+/// room, and to stand over one desk.
+const SAID_CELLS: u16 = 18;
+/// The lines real words take at most.
+const SAID_LINES: usize = 2;
+
+/// What a bubble says.
+#[derive(Debug, Clone)]
+pub(crate) enum Words {
+    /// One of [`CHITCHAT_LINES`].
+    Quip(&'static str),
+    /// The start of a real message, set in lines once and shared by each frame
+    /// that shows it.
+    Said(Arc<[String]>),
+}
+
+impl Words {
+    /// The start of `text`, whole words on at most [`SAID_LINES`] lines.
+    pub(crate) fn said(text: &str) -> Self {
+        let mut lines: Vec<String> = Vec::new();
+        let mut line = String::new();
+        let mut words = text.split_whitespace().peekable();
+        while let Some(word) = words.peek() {
+            let gap = u16::from(!line.is_empty());
+            if cells(&line) + gap + cells(word) <= SAID_CELLS {
+                if gap > 0 {
+                    line.push(' ');
+                }
+                line.push_str(word);
+                words.next();
+            } else if !line.is_empty() && lines.len() + 1 < SAID_LINES {
+                lines.push(std::mem::take(&mut line));
+            } else {
+                if line.is_empty() {
+                    line.push_str(word);
+                }
+                line = cut_short(line);
+                break;
+            }
+        }
+        if !line.is_empty() {
+            lines.push(line);
+        }
+        Self::Said(lines.into())
+    }
+
+    /// Its lines, top to bottom.
+    pub(crate) fn lines(&self) -> impl DoubleEndedIterator<Item = &str> + ExactSizeIterator {
+        let (quip, said) = match self {
+            Self::Quip(quip) => (Some(*quip), &[][..]),
+            Self::Said(lines) => (None, &lines[..]),
+        };
+        let count = usize::from(quip.is_some()) + said.len();
+        (0..count).map(move |i| quip.unwrap_or_else(|| &said[i]))
+    }
+}
+
+/// `line` with an ellipsis for what follows it: cut at a word, or inside its
+/// only one, where it has no cell left for that.
+fn cut_short(mut line: String) -> String {
+    const MORE: char = '…';
+    if cells(&line) >= SAID_CELLS {
+        let keep = line.rfind(' ').unwrap_or_else(|| {
+            let mut left = SAID_CELLS - 1;
+            clusters(&line)
+                .take_while(|&(_, n)| {
+                    let fits = n <= left;
+                    left = left.saturating_sub(n);
+                    fits
+                })
+                .map(|(cluster, _)| cluster.len())
+                .sum()
+        });
+        line.truncate(keep);
+    }
+    line.push(MORE);
+    line
+}
+
 /// A single speech bubble, for the display layer's `TextRun::bubble` to draw.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(crate) struct ChitchatBubble {
-    /// The quip to render.
-    pub(crate) text: &'static str,
+    /// What it says.
+    pub(crate) text: Words,
     /// The speaking agent; a painter places the bubble over its drawn frame.
     pub(crate) speaker: AgentId,
 }
@@ -284,6 +368,7 @@ pub(crate) fn update_and_collect(
         chat.set_participants(agents.clone());
 
         if let Some((speaker, text)) = chat.current_bubble(now) {
+            let text = Words::Quip(text);
             bubbles.push(ChitchatBubble { text, speaker });
         }
     }
@@ -295,6 +380,36 @@ pub(crate) fn update_and_collect(
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    fn said(text: &str) -> Vec<String> {
+        Words::said(text).lines().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn real_words_keep_whole_words_on_two_lines() {
+        assert_eq!(said("Merged."), ["Merged."]);
+        assert_eq!(
+            said("Build on your own branch, then report the check."),
+            ["Build on your own", "branch, then…"]
+        );
+        assert_eq!(said("  \n "), Vec::<String>::new());
+    }
+
+    /// A path or a wide script has no space to cut at.
+    #[test]
+    fn no_line_of_real_words_outgrows_its_bubble() {
+        for text in [
+            "crates/pixtuoid-scene/src/walk/errand.rs is ready",
+            "see crates/pixtuoid-scene/src/walk/errand.rs",
+            "検査を実行してから結果を報告してください",
+            "123456789012345678 1234567890 and the rest of it",
+        ] {
+            let lines = said(text);
+            assert!(lines.len() <= SAID_LINES, "{lines:?}");
+            assert!(lines.iter().all(|l| cells(l) <= SAID_CELLS), "{lines:?}");
+            assert!(lines.concat().ends_with('…'), "{lines:?}");
+        }
+    }
 
     fn base_time() -> SystemTime {
         SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000)
