@@ -1,0 +1,113 @@
+@rest 0 0
+
+.......kk......................kk
+......kLDkkkk..............kkkkLDk
+.....kLLMDkDDk............kDDkLLMDk
+....kDLMDDDkDDk..........kDDkDLMDDDk
+.....kDDDDkkDDDk........kDDDkkDDDDk
+......kDDk..kDDDk......kDDDk..kDDk
+.......kk....kDDk......kDDk....kk
+.............kDDkkkkkkkkDDk
+...k.........kkkLLLLLLDDkkk.........k
+..kDk.k.....kLLLLLLLLLLLLDDk.....k.kDk
+.kLDkkDk..kkLLLLkkkkkkkkLLDDkk..kDkkLDk
+kLLDkkLDkkLLLLkkllllllddkkMLDDkkLDkkLMDk
+kLMMLLLDkLLLkkkkkkllllkkkkkkLDDkLMLLLMDk
+kLMMMMDDkLLkkkkkmmkmmkmmkkkkkDDkLMMMMDDk
+kDMMMDDDkLklkykkkkmkkmkkkkykdkDkDMMMDDDk
+.kDDDDDkLLkkyyyyykkkkkkyyyyykkDDkDDDDDk
+.kkDDDkLLklkyyyykyykkyykyyyykdkDDkDDDkk
+.klkkkkkkklkyyykkkykkykkkyyykdkkkkkkkdk
+.klmmllllklmkYYkkkYkkYkkkYYkddklllllddk
+..kmmmmmkllmkYYYkYkmmkYkYYYkmddkmmmddk
+...kdmmmdklmmkkkkkmmmmkkkkkmddkmmdddk
+....kkdddkmmmmkkkkkkkkkkkkmmddkdddkk
+...kLDkkkkdmmkrrttrrrrttrrkdddkkkkMDk
+..kLLDDkkDkddmkrtrrrrrrtrkdddkDkkMMMDk
+..kLDDk.kDkddddkrrrrrrrrkddddkDk.kMMDk
+..kLDDk.kkDkddddkkkkkkkkddddkDkk.kLMDk
+..kLDk.kLLkkkkddddddddddddkkkkDDk.kMDk
+..kLDk.kLMDkklkkddddddddkkdkkMDDk.kLDk
+..kDDk..kDDkklmmkkkkkkkkmmdkkDDk..kDDk
+..kDDk..kDDkkdddddkkkkdddddkkDDk..kDDk
+...kk....kk..kkkkk....kkkkk..kk....kk
+@left 12 17
+ kk y     ky
+kkkyyy   k  y
+ kkYYY   k  Y
+ kk Y     kY
+@right 15 17
+ yk     y kk
+y  k   yyykkk
+Y  k   YYYkk
+ Yk     Y kk
+@blink 11 13
+  mmmmm    mmmmm
+ mmmm  m  m  mmmm
+ mmmmmm mm mmmmmm
+mmmmmmmmmmmmmmmmmm
+mkkkk kkmmkk kkkkm
+mkkk   kmmk   kkkm
+ mkk   kmmk   kkm
+ mmmmmmm  mmmmmmm
+  mmmmm    mmmmm
+@roar 0 0
+         kLLLDk          kLLLDk
+       . LLMMDDk        kLLMMDD .
+      ..kDDDDDDk        kDDDDDDk..
+     ....kD  Dk          kD  Dk....
+    ......k kk            kk k......
+   k ......                  ...... k
+  kDk  ...     k.      .k     ...  kDk
+ kLDkkD .   kD            Dk   . DkkLDk
+kLLDkkLDk                      kLDkkLMDk
+kLMMLLLDk                      kLMLLLMDk
+kLMMMMDDk                      kLMMMMDDk
+kDMMMD Dk                      kDMMMD Dk
+.kD DDDk.                      .k DDDDk.
+..kDDDk.                        .kDDDk..
+..kkkkk.                        .kkkkk..
+..klmdkkL                      Dkklmdk..
+ .klmmk                          klmdk.
+ . lmmlkk                      kklldd .
+ .. mmmll                      lllmd ..
+ ..klmmmm                       mmddk..
+  ..kd             kk           dddk..
+   ..kkd          krrk         ddkk..
+     LDkk     m ttrrrrtt m     kkMD
+      D D    mk  r    r  km    D M
+                r      r
+              kr        rk
+              krrrrpprrrrk
+               krpppppprk
+                kkkppkkk
+@hurt 11 13
+  mmmmm    mmmmm
+    m  m  m  m
+ mm  mm mm mm  mm
+mmmmkk mmmm kkmmmm
+mmmmm kkmmkk mmmmm
+mmmm   mmmm   mmmm
+ mmk mmmmmmmm kmm
+  kkmmmm  mmmmkk
+  mmmmm    mmmmm
+   mm        mm
+  mmk  tttt  kmm
+    tr t  t rt
+@laugh 11 13
+  mmmmm    mmmmm
+ mmmm  m  m  mmmm
+ mk     mm     km
+mmkkkk  mm  kkkkmm
+mkkmmmkkmmkkmmmkkm
+mkmmmmmkmmkmmmmmkm
+ mmmmmmmmmmmmmmmm
+ mmmmmmm  mmmmmmm
+  mmmmm    mmmmm
+
+
+  kr          rk
+  krr        rrk
+   krrrrpprrrrk
+    kkppppppkk
+      kkkkkk
