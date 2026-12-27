@@ -54,7 +54,7 @@ const COMPANIES: [Company; 5] = [
         desks: 32,
         floors: 1,
         projects: &[("Jimboland", 14), ("M2Core", 11), ("OStats", 4)],
-        signals: usual,
+        signals: trouble,
     },
     Company {
         name: "one",
@@ -268,7 +268,7 @@ fn usual(ids: &[AgentId], ms: u64) -> Signals {
             "Jimboland".to_owned(),
             Project {
                 level: 2,
-                bug: None,
+                ..Project::default()
             },
         )]
         .into(),
@@ -303,6 +303,7 @@ fn trouble(ids: &[AgentId], ms: u64) -> Signals {
             since_ms: ms - 3_000_000,
             beaten_ms: None,
         }),
+        ..Project::default()
     };
     Signals {
         agents: [

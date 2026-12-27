@@ -1,12 +1,10 @@
 //! What of the building moves besides its people: the alarms, the smoke, the
-//! notes flying between desks, the elevator, the roof, the server room and
-//! the monsters on its walls.
+//! notes flying between desks, the elevator, the roof and the server room.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
 use std::time::SystemTime;
 
-use pixtuoid_core::signals::{Bug, Run, RunKind, Signals, WinKind};
+use pixtuoid_core::signals::{Run, Signals, WinKind};
 use pixtuoid_core::{AgentId, SceneState};
 
 use super::ink::{
@@ -17,6 +15,7 @@ use super::plan::{
 };
 use crate::anim::Easing;
 use crate::signals::art;
+use crate::signals::rooms::{Rack, rack, trophy};
 use crate::sprite::{Frame, Rgb, RgbBuffer};
 use crate::theme::Theme;
 
@@ -221,38 +220,13 @@ const PAPER_INKS: &[(char, u32)] = &[('k', 0x001a_1a2e), ('w', 0x00ff_ffff), ('s
 #[derive(Debug)]
 pub(super) struct Props {
     paper: [Frame; 2],
-    cup: Arc<Frame>,
-    monsters: BTreeMap<i32, [Frame; 2]>,
 }
-
-const CUP: &[&str] = &[
-    "kkkkkkkkkkk",
-    "kgkwyyygkgk",
-    "kgkwyyygkgk",
-    "kgkwyyygkgk",
-    ".kkwyyygkk.",
-    "..kkyygkk..",
-    "....kyk....",
-    "....kyk....",
-    "...kyygk...",
-    "..kbbbbbk..",
-    "..kkkkkkk..",
-];
-const CUP_INKS: &[(char, u32)] = &[
-    ('k', 0x003a_2408),
-    ('y', 0x00ff_cc33),
-    ('w', 0x00ff_f4b8),
-    ('g', 0x00d0_8c1c),
-    ('b', 0x0078_4c24),
-];
 
 impl Props {
     pub(super) fn new() -> Self {
         let paper = art(PAPER, PAPER_INKS);
         Self {
             paper: [paper.mirror_horizontal(), Frame::clone(&paper)],
-            cup: art(CUP, CUP_INKS),
-            monsters: BTreeMap::new(),
         }
     }
 
@@ -311,7 +285,7 @@ pub(super) struct Counts {
 }
 
 /// The rows between the roof and its sign, where the cups stand.
-const POSTS_H: i32 = 14;
+const POSTS_H: i32 = 19;
 const SIGN_H: i32 = LINE_H + 8;
 const SIGN_BACK: Rgb = Rgb::from_u32(0x12_1626);
 const SIGN_RIM: Rgb = Rgb::from_u32(0x6c_7490);
@@ -326,7 +300,7 @@ const FLAG: Rgb = Rgb::from_u32(0xe8_4a5a);
 const FLAG_SIZE: (i32, i32) = (18, 11);
 const FLAG_MS: u64 = 250;
 /// The columns a cup takes on the roof's edge.
-const CUP_STEP: i32 = 14;
+const CUP_STEP: i32 = 21;
 
 impl Counts {
     /// The sign's words, whole if they fit `w`.
@@ -368,13 +342,7 @@ fn words_w(words: &[(String, Rgb)]) -> i32 {
 }
 
 /// The roof: its flag, its mast, the day's cups and the sign.
-pub(super) fn roof(
-    buf: &mut RgbBuffer,
-    plan: &Plan,
-    props: &Props,
-    (counts, cups): (Counts, usize),
-    ms: u64,
-) {
+pub(super) fn roof(buf: &mut RgbBuffer, plan: &Plan, (counts, cups): (Counts, usize), ms: u64) {
     let tower = plan.tower;
     let roof = tower.y - SLAB_H;
 
@@ -417,15 +385,13 @@ pub(super) fn roof(
         x += text_w(word) + WORD_GAP;
     }
 
+    let cup = trophy(WinKind::Release);
     let places = (sign.w * 2 / 3 - CUP_STEP) / CUP_STEP;
     let shown = i32::try_from(cups).unwrap_or(i32::MAX).min(places.max(1));
     let first = tower.x + (tower.w - shown * CUP_STEP) / 2;
     for nth in 0..shown {
-        let at = (
-            first + nth * CUP_STEP + 1,
-            roof - i32::from(props.cup.height()),
-        );
-        stamp(buf, &props.cup, at);
+        let at = (first + nth * CUP_STEP + 1, roof - i32::from(cup.height()));
+        stamp(buf, &cup, at);
     }
 }
 
@@ -464,20 +430,17 @@ pub(super) fn cups(signals: &Signals, now: SystemTime) -> usize {
         .count()
 }
 
-/// A rack's columns and rows, and what parts two.
-const RACK: (i32, i32) = (22, 27);
-const RACK_GAP: i32 = 4;
-const RACK_BODY: Rgb = Rgb::from_u32(0x18_1c28);
-const RACK_BAY: Rgb = Rgb::from_u32(0x38_4258);
-const BUILDS: Rgb = Rgb::from_u32(0xff_b03c);
-const TESTS: Rgb = Rgb::from_u32(0x50_d8ff);
-const PASSED: Rgb = Rgb::from_u32(0x4c_e870);
-const FAILED: Rgb = Rgb::from_u32(0xff_4038);
-const LED_OFF: Rgb = Rgb::from_u32(0x24_2c3c);
-const LED_MS: u64 = 250;
+/// The columns a stack of units takes, the rows a unit does, and the units in a
+/// stack.
+const RACK_W: i32 = 37;
+const UNIT_H: i32 = 13;
+const RACK_ROWS: i32 = 2;
+/// The columns of the tag at a unit's side.
+const TAG_W: i32 = 6;
+const RACK_PHASE_MS: u64 = 500;
 
-/// The server room: whoever has no desk yet, and a rack a run, the latest
-/// where they don't all fit.
+/// The server room: whoever has no desk yet, and one of the office's rack units
+/// a run, two to a stack, the latest where they don't all fit.
 pub(super) fn server_room(
     buf: &mut RgbBuffer,
     plan: &Plan,
@@ -494,196 +457,26 @@ pub(super) fn server_room(
         left += text_w(&text) + 2 * GLYPH_W;
     }
     let right = tower.right() - 3 * SLAB_H;
-    let step = RACK.0 + RACK_GAP;
     let runs: Vec<&Run> = (scene.signals.runs.iter())
-        .filter(|run| scene.agents.contains_key(&run.agent))
+        .filter(|run| scene.agents.contains_key(&run.agent) && Rack::of(run, ms).is_some())
         .collect();
-    let places = usize::try_from((right - left) / step).unwrap_or(0);
+    let places = usize::try_from((right - left) / RACK_W * RACK_ROWS).unwrap_or(0);
     let shown = &runs[runs.len().saturating_sub(places)..];
-    for (x, run) in (left..)
-        .step_by(usize::try_from(step).unwrap_or(1))
-        .zip(shown)
-    {
+    for (nth, run) in (0..).zip(shown) {
         let project = (scene.agents.get(&run.agent)).and_then(|agent| scene.project_of(agent));
         let hue = hue_of(scene, project.as_deref());
-        rack(
-            buf,
-            Rect::new(x, floor - RACK.1, RACK.0, RACK.1),
-            run,
-            (hue, ms),
+        let at = (
+            left + nth / RACK_ROWS * RACK_W,
+            floor - (RACK_ROWS - nth % RACK_ROWS) * UNIT_H,
         );
-    }
-}
-
-fn rack(buf: &mut RgbBuffer, at: Rect, run: &Run, (hue, ms): (Rgb, u64)) {
-    boxed(buf, at, RACK_BODY);
-    // Whose it is, across its top.
-    fill(buf, Rect::new(at.x + 1, at.y + 1, at.w - 2, 4), hue);
-    let ended = run.ended.map(|end| end.passed);
-    let tick = ms / LED_MS;
-    for (nth, y) in (at.y + 7..at.bottom() - 4).step_by(5).enumerate() {
-        fill(buf, Rect::new(at.x + 2, y, at.w - 4, 4), RACK_BAY);
-        for led in 0..5 {
-            let seed = run.id ^ (tick << 8) ^ u64::try_from(nth * 8 + led).unwrap_or(0);
-            let ink = match (ended, run.kind) {
-                (Some(true), _) => PASSED,
-                (Some(false), _) => FAILED,
-                (None, _) if crate::splitmix_draw(seed, 1).is_multiple_of(3) => LED_OFF,
-                (None, RunKind::Build) => BUILDS,
-                (None, RunKind::Test) => TESTS,
-            };
-            let x = at.x + 4 + i32::try_from(led).unwrap_or(0) * 3;
-            fill(buf, Rect::new(x, y + 1, 2, 2), ink);
+        if let Some(state) = Rack::of(run, ms) {
+            let unit = rack(state, ms / RACK_PHASE_MS);
+            let h = i32::from(unit.height());
+            stamp(buf, &unit, (at.0 + TAG_W - 1, at.1));
+            // Whose it is, at its side.
+            boxed(buf, Rect::new(at.0, at.1, TAG_W, h), hue);
         }
     }
-}
-
-/// How a monster's body grows with the tries it beat: the tries it takes for
-/// each size, largest first.
-const GROWTH: [(u32, i32); 4] = [(12, 19), (7, 16), (4, 13), (0, 10)];
-const FUR: Rgb = Rgb::from_u32(0x9a_52d0);
-const FUR_BELLY: Rgb = Rgb::from_u32(0xc8_94f0);
-const HORN: Rgb = Rgb::from_u32(0xf4_e4b4);
-const MAW: Rgb = Rgb::from_u32(0x48_1430);
-const EYE: Rgb = Rgb::from_u32(0xff_ffff);
-/// How long it holds before it reaches with the other arm.
-const CLIMB_MS: u64 = 800;
-/// How long a beaten one falls, and how fast.
-const FALL_MS: u64 = 1_500;
-const FALL_ROWS: f32 = 400.0;
-/// How far its paws reach over the wall.
-const GRIP_W: i32 = 4;
-
-/// The bugs that keep coming back, each on the wall beside its project's
-/// storey.
-pub(super) fn monsters(
-    buf: &mut RgbBuffer,
-    plan: &Plan,
-    props: &mut Props,
-    signals: &Signals,
-    ms: u64,
-) {
-    let mut taken = std::collections::BTreeSet::new();
-    for storey in &plan.storeys {
-        let bugs = (storey.rooms.iter())
-            .filter_map(|room| signals.projects.get(room.project.as_deref()?)?.bug.as_ref());
-        let mut hung = 0;
-        for bug in bugs {
-            let fallen = match bug.beaten_ms.map(|beaten| ms.saturating_sub(beaten)) {
-                Some(since) if since >= FALL_MS => continue,
-                Some(since) => {
-                    let t = since as f32 / FALL_MS as f32;
-                    (t * t * FALL_ROWS) as i32
-                }
-                None => 0,
-            };
-            // A project over several storeys has the one bug.
-            if !taken.insert(bug.id) {
-                continue;
-            }
-            monster(buf, plan, props, (bug, storey.at, hung, fallen), ms);
-            hung += 1;
-        }
-    }
-}
-
-fn monster(
-    buf: &mut RgbBuffer,
-    plan: &Plan,
-    props: &mut Props,
-    (bug, storey, nth, fallen): (&Bug, Rect, i32, i32),
-    ms: u64,
-) {
-    let size = (GROWTH.iter())
-        .find(|(tries, _)| bug.tries >= *tries)
-        .map_or(GROWTH[GROWTH.len() - 1].1, |(_, size)| *size);
-    let poses =
-        (props.monsters.entry(size)).or_insert_with(|| [false, true].map(|up| beast(size, up)));
-    let reach = (ms / CLIMB_MS).is_multiple_of(2);
-    let art = &poses[usize::from(reach)];
-    let (w, h) = (i32::from(art.width()), i32::from(art.height()));
-    // Two to a storey hang on either wall, any more over them.
-    let y = storey.y + (storey.h - h) / 2 - i32::from(reach) - nth / 2 * h;
-    let y = y.min(plan.street() - h).max(0) + fallen;
-    if y < plan.street() {
-        if nth % 2 == 0 {
-            stamp(buf, art, (storey.x - w + GRIP_W, y));
-        } else {
-            let art = art.mirror_horizontal();
-            stamp(buf, &art, (storey.right() - GRIP_W, y));
-        }
-    }
-}
-
-/// A monster whose body is `s` across to each side, holding on to a wall east
-/// of it, its upper arm reaching high or low.
-fn beast(s: i32, high: bool) -> Frame {
-    let sf = s as f32;
-    let (w, h) = (s * 5 / 2 + 2, s * 5 / 2 + 2);
-    let centre = (sf + 1.0, 1.45 * sf);
-    let reach = if high { 0.55 } else { 0.8 } * sf;
-    let within = |x: i32, y: i32, (cx, cy): (f32, f32), (rx, ry): (f32, f32)| {
-        let (dx, dy) = ((x as f32 - cx) / rx, (y as f32 - cy) / ry);
-        dx * dx + dy * dy <= 1.0
-    };
-    let eye = |x, y, side: f32, r: f32| {
-        within(
-            x,
-            y,
-            (centre.0 + side * 0.36 * sf + 0.12 * sf, 1.1 * sf),
-            (r, r),
-        )
-    };
-    let shape = drawn((w, h), |x, y| {
-        let (xf, yf) = (x as f32, y as f32);
-        let grip = w as f32 - 0.22 * sf;
-        for side in [-1.0, 1.0] {
-            // The pupil, turned on the building.
-            if eye(x - 1, y, side, 0.13 * sf) {
-                return Some(LINE);
-            }
-            if eye(x, y, side, 0.27 * sf) {
-                return Some(EYE);
-            }
-        }
-        let mouth = ((xf - centre.0 - 0.1 * sf).abs() <= 0.5 * sf, yf - 1.6 * sf);
-        if mouth.0 && (0.0..0.4 * sf).contains(&mouth.1) {
-            let tooth = mouth.1 < 0.16 * sf && (x / 2) % 2 == 0;
-            return Some(if tooth { EYE } else { MAW });
-        }
-        // Two arms and a foot on the wall.
-        for (row, thick) in [
-            (reach + 0.35 * sf, 0.17),
-            (1.75 * sf, 0.17),
-            (2.25 * sf, 0.2),
-        ] {
-            if within(x, y, (grip, row), (0.24 * sf, 0.26 * sf)) {
-                return Some(FUR_BELLY);
-            }
-            if xf > centre.0 && xf < grip && (yf - row).abs() <= thick * sf {
-                return Some(FUR.ramp(-1));
-            }
-        }
-        for side in [-1.0_f32, 1.0] {
-            let root = centre.0 + side * 0.62 * sf;
-            let up = 0.62 * sf - yf;
-            if up >= -0.1 * sf && up <= 0.55 * sf {
-                let lean = root + side * up * 0.25;
-                if (xf - lean).abs() <= (0.6 * sf - up) * 0.32 {
-                    return Some(HORN);
-                }
-            }
-        }
-        if within(x, y, centre, (sf, 1.05 * sf)) {
-            if within(x, y, (centre.0 + 0.1 * sf, 2.2 * sf), (0.6 * sf, 0.55 * sf)) {
-                return Some(FUR_BELLY);
-            }
-            let lit = within(x, y, (centre.0 - 0.2 * sf, 1.2 * sf), (0.8 * sf, 0.8 * sf));
-            return Some(if lit { FUR.ramp(1) } else { FUR.ramp(-1) });
-        }
-        None
-    });
-    outlined(&shape, LINE)
 }
 
 /// How far smoke rises over a storey's people without reaching its name.

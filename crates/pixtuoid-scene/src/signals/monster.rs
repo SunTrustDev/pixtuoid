@@ -258,6 +258,126 @@ fn aside(seed: u64, n: u64, reach: i32) -> i32 {
     i32::try_from(draw(seed, n, width)).unwrap_or(0) - reach
 }
 
+/// How far a blow `ms` ago has knocked it aside, and whether it is still white.
+fn struck(ms: u64) -> (i32, bool) {
+    let step = usize::try_from(ms / KNOCK_MS).unwrap_or(0);
+    (KNOCKS.get(step).copied().unwrap_or(0), ms < LIT_MS)
+}
+
+/// The same `ms` into a defeat, while it still flashes.
+fn flashes(ms: u64) -> (i32, bool) {
+    let into = ms % FLASH_EVERY_MS;
+    let step = usize::try_from(into / KNOCK_MS).unwrap_or(0) % KNOCKS.len();
+    (KNOCKS[step], into < FLASH_MS)
+}
+
+/// Whether monster `id` blinks on `beat`, and whether it is breathed out.
+fn breathes(id: u64, beat: crate::anim::Beat) -> (bool, bool) {
+    let ms = beat.ms() + draw(id, 0, BLINK_EVERY_MS / BEAT_MS) * BEAT_MS;
+    let moves = !beat.is_rest();
+    (
+        moves && ms % BLINK_EVERY_MS < BLINK_MS,
+        moves && ms % BREATH_MS >= BREATH_MS / 2,
+    )
+}
+
+/// Which of its taunts monster `id` is at on `beat`, and how far into it, in ms.
+fn taunts(id: u64, beat: crate::anim::Beat) -> Option<(u64, u64)> {
+    let ms = beat.ms() + draw(id, 1, TAUNT_EVERY_MS / BEAT_MS) * BEAT_MS;
+    let into = ms % TAUNT_EVERY_MS;
+    (!beat.is_rest() && into < TAUNT_MS).then_some((ms / TAUNT_EVERY_MS, into))
+}
+
+/// A roar's shake on its `beat`.
+fn shake(beat: u64) -> i32 {
+    if beat.is_multiple_of(2) { 1 } else { -1 }
+}
+
+/// How high a gloating one hops.
+const HOP: i32 = 3;
+
+/// A monster holding on to something, not standing on an office's floor: its
+/// picture and where it is from its hold, in art pixels.
+#[derive(Debug, Clone)]
+pub(crate) struct Clinging {
+    /// All of it but its eyes.
+    pub(crate) body: std::sync::Arc<Frame>,
+    /// Its eyes, which shine.
+    pub(crate) eyes: std::sync::Arc<Frame>,
+    /// How far east it is knocked.
+    pub(crate) aside: i32,
+    /// How far up it hops.
+    pub(crate) up: i32,
+    /// The share of its fall behind it, 0 while it holds on.
+    pub(crate) fallen: f32,
+}
+
+/// `bug`'s monster at `timing` while its project's `tests` run, looking `east`
+/// or west at its hold: it acts as it does on the floor, but lets go when beaten.
+/// `None` once it has fallen.
+pub(crate) fn cling<'a>(
+    bug: &Bug,
+    tests: impl Iterator<Item = &'a Run>,
+    timing: crate::anim::Timing,
+    east: bool,
+) -> Option<Clinging> {
+    let look = if east { Pose::Right } else { Pose::Left };
+    let ease = || {
+        let (blinks, low) = breathes(bug.id, timing.beat);
+        (
+            if blinks { Pose::Blink } else { look },
+            (0, 0),
+            (low, false),
+        )
+    };
+    let mut fallen = 0.0;
+    let (pose, (aside, up), (low, lit)) = match Act::of(bug, tests, epoch_ms(timing.now))? {
+        Act::Fights { blows, ms, .. } if blows > 0 && ms < STRUCK_MS => {
+            let (knock, lit) = struck(ms);
+            (Pose::Hurt, (knock, 0), (false, lit))
+        }
+        Act::Heals {
+            ms, gloats: true, ..
+        } => {
+            let up = if (ms / BEAT_MS).is_multiple_of(2) {
+                0
+            } else {
+                HOP
+            };
+            (Pose::Laugh, (0, up), (false, false))
+        }
+        Act::Stands => match taunts(bug.id, timing.beat) {
+            Some((_, into)) => (Pose::Roar, (shake(into / BEAT_MS), 0), (false, false)),
+            None => ease(),
+        },
+        Act::Fights { .. } | Act::Heals { .. } => ease(),
+        Act::Falls { ms } if ms < STAGGERS_AT => {
+            let (knock, lit) = flashes(ms);
+            (Pose::Hurt, (knock, 0), (false, lit))
+        }
+        Act::Falls { ms } if ms < BURSTS_AT => {
+            let share = (ms - STAGGERS_AT) as f32 / (BURSTS_AT - STAGGERS_AT) as f32;
+            fallen = share * share;
+            (Pose::Hurt, (0, 0), (true, false))
+        }
+        Act::Falls { .. } | Act::Buried => return None,
+    };
+    let (body, eyes) = art::body(Body {
+        growth: Growth::of(bug.tries),
+        pose,
+        low,
+        burrowed: false,
+        lit,
+    });
+    Some(Clinging {
+        body,
+        eyes,
+        aside,
+        up,
+        fallen,
+    })
+}
+
 /// One monster being drawn. Everything is laid from its foot, in art pixels: how
 /// far right of its middle, and how far up its art's last row.
 struct Stage<'a, 'v> {
@@ -346,10 +466,8 @@ impl Stage<'_, '_> {
     /// How it looks between one thing and the next: at whoever works, breathing.
     fn at_ease(&self) -> (Pose, bool) {
         let beat = self.view.timing.beat;
-        let id = self.boss.bug.id;
-        let ms = beat.ms() + draw(id, 0, BLINK_EVERY_MS / BEAT_MS) * BEAT_MS;
-        let low = !beat.is_rest() && ms % BREATH_MS >= BREATH_MS / 2;
-        if !beat.is_rest() && ms % BLINK_EVERY_MS < BLINK_MS {
+        let (blinks, low) = breathes(self.boss.bug.id, beat);
+        if blinks {
             return (Pose::Blink, low);
         }
         (self.eyes(beat.ms()), low)
@@ -378,21 +496,21 @@ impl Stage<'_, '_> {
     fn stand(&mut self) {
         let beat = self.view.timing.beat;
         let id = self.boss.bug.id;
-        let ms = beat.ms() + draw(id, 1, TAUNT_EVERY_MS / BEAT_MS) * BEAT_MS;
-        let into = ms % TAUNT_EVERY_MS;
-        if beat.is_rest() || into >= TAUNT_MS {
-            let (pose, low) = self.at_ease();
-            self.body(pose, (0, 0), (low, false));
-        } else if self.place.burrowed || draw(id, ms / TAUNT_EVERY_MS, 2) == 0 {
-            self.roar(into / BEAT_MS);
-        } else {
-            self.stomp(into / BEAT_MS);
+        match taunts(id, beat) {
+            None => {
+                let (pose, low) = self.at_ease();
+                self.body(pose, (0, 0), (low, false));
+            }
+            Some((nth, into)) if self.place.burrowed || draw(id, nth, 2) == 0 => {
+                self.roar(into / BEAT_MS);
+            }
+            Some((_, into)) => self.stomp(into / BEAT_MS),
         }
         self.bar((FULL_HEALTH, 0), 0);
     }
 
     fn roar(&mut self, beat: u64) {
-        let shake = if beat.is_multiple_of(2) { 1 } else { -1 };
+        let shake = shake(beat);
         self.body(Pose::Roar, (shake, 0), (false, false));
         let (out, up) = (self.half_width() + ROAR_OUT + shake, self.height() / 3);
         self.bit(Bit::ShakeWest, (-out, up), (Layer::Over, true));
@@ -428,9 +546,8 @@ impl Stage<'_, '_> {
             self.bar((health, 0), 0);
             return;
         }
-        let step = usize::try_from(ms / KNOCK_MS).unwrap_or(0);
-        let knock = KNOCKS.get(step).copied().unwrap_or(0);
-        self.body(Pose::Hurt, (knock, 0), (false, ms < LIT_MS));
+        let (knock, lit) = struck(ms);
+        self.body(Pose::Hurt, (knock, 0), (false, lit));
         self.sparks(self.boss.bug.id ^ blows, ms);
         self.bar((health, BLOW), -knock / 2);
     }
@@ -461,7 +578,7 @@ impl Stage<'_, '_> {
         if gloats {
             let odd = !beat.is_multiple_of(2);
             // Only what stands can hop.
-            let up = if odd && !self.place.burrowed { 3 } else { 0 };
+            let up = if odd && !self.place.burrowed { HOP } else { 0 };
             let low = odd && self.place.burrowed;
             self.body(Pose::Laugh, (0, up), (low, false));
             for n in 0..PLUSES {
@@ -490,13 +607,12 @@ impl Stage<'_, '_> {
     fn fall(&mut self, ms: u64) {
         let (id, now) = (self.boss.bug.id, ms);
         if now < BURSTS_AT {
-            let lit = now < STAGGERS_AT && now % FLASH_EVERY_MS < FLASH_MS;
-            let dx = if now < STAGGERS_AT {
-                KNOCKS[usize::try_from(now % FLASH_EVERY_MS / KNOCK_MS).unwrap_or(0) % KNOCKS.len()]
+            let (dx, lit) = if now < STAGGERS_AT {
+                flashes(now)
             } else if (now / LEAN_MS).is_multiple_of(2) {
-                LEAN
+                (LEAN, false)
             } else {
-                -LEAN
+                (-LEAN, false)
             };
             self.body(Pose::Hurt, (dx, 0), (now >= STAGGERS_AT, lit));
             let blow = now / FLASH_EVERY_MS;

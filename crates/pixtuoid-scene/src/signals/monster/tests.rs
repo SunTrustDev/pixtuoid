@@ -68,7 +68,10 @@ impl Floor {
     }
 
     fn hold(&mut self, bug: Option<Bug>, runs: Vec<Run>) {
-        let project = Project { level: 0, bug };
+        let project = Project {
+            bug,
+            ..Project::default()
+        };
         self.stepped.frame.signals = Arc::new(Signals {
             projects: [(PROJECTS[0].to_owned(), project)].into(),
             runs,
@@ -294,7 +297,13 @@ fn infested(floor: &mut Floor) {
     let zones = floor.stepped.frame.zones.iter();
     let bugs = zones.map(|zone| {
         let bug = bug(3, None);
-        (zone.project.to_string(), Project { level: 0, bug })
+        (
+            zone.project.to_string(),
+            Project {
+                bug,
+                ..Project::default()
+            },
+        )
     });
     floor.stepped.frame.signals = Arc::new(Signals {
         projects: bugs.collect(),

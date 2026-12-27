@@ -1,6 +1,6 @@
 use std::time::{Duration, SystemTime};
 
-use pixtuoid_core::signals::{AgentSignals, Signals, Wait, WaitKind};
+use pixtuoid_core::signals::{AgentSignals, Bug, Project, Signals, Wait, WaitKind};
 use pixtuoid_core::state::{ActivityState, FloorDesk, MAX_FLOORS};
 
 use super::ink::Rect;
@@ -286,4 +286,56 @@ fn a_sky_painted_over_frames_is_the_one_painted_whole() {
     let whole = whole.draw(&scene, &NORMAL, later, PX).as_slice();
     assert!(was.as_slice() != whole, "premise: the sky moves");
     assert!(paced.picture.as_slice() == whole);
+}
+
+/// A bug's monster hangs in the sky beside its project's storey whatever its
+/// size and the tower's width, reaches over the wall no further than its claw,
+/// and is gone once beaten and fallen.
+#[test]
+fn a_bug_hangs_on_the_wall_beside_its_project_until_it_is_beaten() {
+    let now = noon();
+    let ms = crate::anim::epoch_ms(now);
+    let mut building = building();
+    for crew in [3, 11] {
+        let mut scene = company(&[(0, "a", crew), (1, "b", 1), (2, "c", 1)]);
+        let bare = building.draw(&scene, &NORMAL, now, PX).clone();
+        let plan = building.plan.clone().expect("drawn");
+        let storey = plan.storey(1).expect("b's storey").at;
+        let mut with = |tries, beaten_ms| {
+            let bug = Bug {
+                id: 1,
+                title: String::new(),
+                tries,
+                since_ms: 0,
+                beaten_ms,
+            };
+            let project = Project {
+                bug: Some(bug),
+                ..Project::default()
+            };
+            scene.signals = Arc::new(Signals {
+                projects: [("b".to_owned(), project)].into(),
+                ..Signals::default()
+            });
+            let picture = building.draw(&scene, &NORMAL, now, PX);
+            (0..PX.1)
+                .flat_map(|y| (0..PX.0).map(move |x| (x, y)))
+                .filter(|&(x, y)| picture.get(x, y) != bare.get(x, y))
+                .map(|(x, y)| (i32::from(x), i32::from(y)))
+                .collect::<Vec<_>>()
+        };
+        for tries in [3, 7, 14] {
+            let monster = with(tries, None);
+            assert!(
+                (monster.iter()).any(|&(x, y)| x < storey.x && storey.holds(storey.x, y)),
+                "{crew} at work, {tries} tries: nothing beside the storey"
+            );
+            let reach = monster.iter().map(|&(x, _)| x).max();
+            assert!(
+                reach.is_some_and(|x| x < storey.x + 8),
+                "{crew} at work, {tries} tries: over the wall to {reach:?}"
+            );
+        }
+        assert!(with(14, Some(ms - 60_000)).is_empty(), "it has fallen");
+    }
 }

@@ -265,6 +265,7 @@ impl People {
                 frame_idx: 0,
                 flip_x: false,
                 glow_tint: None,
+                arm_up: false,
             };
             let (whole, _) = pack.figure(agent, pose);
             let line = pack.inner().character_outline();

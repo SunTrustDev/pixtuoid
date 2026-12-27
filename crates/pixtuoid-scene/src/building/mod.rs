@@ -27,6 +27,7 @@ use crate::pack::OfficeArt;
 use crate::sprite::RgbBuffer;
 use crate::theme::Theme;
 
+mod climbers;
 mod ink;
 mod live;
 mod people;
@@ -115,7 +116,7 @@ impl Building {
         self.backdrop.rain(buf, &self.shell, (now, theme), street);
 
         self.people.evict(scene);
-        live::monsters(buf, &plan, &mut self.props, &scene.signals, ms);
+        climbers::draw(buf, &plan, scene, now);
         self.elevator.draw(buf, &plan, self.selected, ms);
         live::server_room(buf, &plan, (scene, theme), ms);
         let mood = |id: AgentId| -> Option<Mood> {
@@ -167,7 +168,7 @@ impl Building {
             }
         }
         let cups = live::cups(&scene.signals, now);
-        live::roof(buf, &plan, &self.props, (counts, cups), ms);
+        live::roof(buf, &plan, (counts, cups), ms);
         live::chosen(buf, &plan, self.selected);
         (self.props).notes(buf, &scene.signals, &trays, ms);
         self.plan = Some(plan);
