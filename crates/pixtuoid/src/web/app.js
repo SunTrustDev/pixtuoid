@@ -81,6 +81,7 @@ function frame() {
   showTip(now);
   showFloors();
   showDirectory();
+  document.body.classList.toggle("replay", office.day_shown());
   const ended = performance.now();
   rested = ended + (ended - began) * REST;
   paintIn(Math.max(FRAME_MS - 4 - (ended - began), office.until_next_paint(now)));
@@ -212,11 +213,29 @@ async function playDay() {
 
 function goTo(floor) {
   if (floor < 0 || floor >= office.floors()) return;
+  office.show_building(false);
   office.go_to(floor, Date.now());
   paintIn(0);
 }
 
-const goBy = (step) => goTo(office.floor() + step);
+function goBy(step) {
+  if (!office.building_shown()) return goTo(office.floor() + step);
+  office.steer_building(step > 0);
+  paintIn(0);
+}
+
+/** Go into the floor picked in the building. */
+function enter() {
+  office.enter_building(Date.now());
+  paintIn(0);
+}
+
+/** Out of the replay, then out of the building. */
+function leave() {
+  if (office.day_shown()) office.stop_day();
+  else office.show_building(false);
+  paintIn(0);
+}
 
 function zoomBy(step) {
   const to = zoom + step;
@@ -295,8 +314,7 @@ function listen(kept) {
     if (office.building_shown()) {
       const scale = canvas.width / canvas.clientWidth;
       const floor = office.building_at(Math.floor(event.offsetX * scale), Math.floor(event.offsetY * scale), true);
-      if (floor !== undefined) office.enter_building(Date.now());
-      paintIn(0);
+      if (floor !== undefined) enter();
       return;
     }
     const { x, y } = unitAt(event);
@@ -324,6 +342,8 @@ function listen(kept) {
       f: fullScreen,
       b: showBuilding,
       r: playDay,
+      Escape: office.day_shown() || office.building_shown() ? leave : undefined,
+      Enter: office.building_shown() && !event.target.closest?.("button") ? enter : undefined,
     }[event.key];
     if (!act) return;
     event.preventDefault();

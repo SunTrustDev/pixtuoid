@@ -60,7 +60,10 @@ body {
   background: rgb(11 10 20 / 0.85);
 }
 
-#directory[hidden] {
+#directory[hidden],
+/* A replay's timeline runs along the bottom. */
+body.replay #directory,
+body.replay #bar {
   display: none;
 }
 

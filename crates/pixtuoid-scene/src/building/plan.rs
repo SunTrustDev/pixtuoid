@@ -71,10 +71,10 @@ impl Stature {
         }
     }
 
-    /// The rows a sitter needs, a raised hand included.
+    /// The rows a sitter needs, hat and raised hand included.
     fn rows(self) -> i32 {
         match self {
-            Self::Full => 35,
+            Self::Full => 44,
             Self::Half => 22,
         }
     }

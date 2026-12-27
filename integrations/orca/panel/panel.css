@@ -24,7 +24,8 @@ body {
 }
 
 #directory,
-#directory[hidden] {
+#directory[hidden],
+body.replay #directory {
   right: 0;
   bottom: 0;
   left: 0;
