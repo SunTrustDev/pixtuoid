@@ -1,7 +1,9 @@
 //! Draws a made-up office with every signal in it, as a TV shows one:
 //! `cargo run -p pixtuoid-scene --example signals_preview -- <out dir> [frames] [step ms] [warm-up s] [only]`
 //! writes `<out dir>/<n>.ppm`, each `step ms` after the last. `only` keeps one
-//! family: `marks`, `talks`, `runs`, `wins`, `projects`.
+//! family: `marks`, `talks`, `runs`, `wins`, `projects`; or one bug alone:
+//! `bug-<tries>`, `bug-fight` (a test runs, fails after six seconds),
+//! `bug-beaten` (half a second in), `bug-grave` or `bug-crowd` (every desk taken).
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -42,7 +44,14 @@ fn main() -> anyhow::Result<()> {
         .by_project(|cwd| Some(Arc::from(cwd.file_name()?.to_string_lossy().as_ref())));
     let born = SystemTime::now();
     let shown = born + Duration::from_secs(warm);
-    let cast = cast();
+    let mut cast = cast();
+    if only.as_deref() == Some("bug-crowd") {
+        let lead = cast[0].clone();
+        let more = [
+            "Harbour", "Mines", "Trade", "Radar", "Shipyard", "Docks", "Lunar",
+        ];
+        cast.splice(5..5, more.map(|name| lead.subagent(name)));
+    }
     for (nth, actor) in cast.iter().enumerate() {
         actor
             .start(Duration::ZERO)
@@ -229,6 +238,23 @@ fn signals(cast: &[Actor], now: SystemTime, only: Option<&str>) -> Signals {
         "runs" => kept.runs = all.runs,
         "wins" => kept.wins = all.wins,
         "projects" => kept.projects = all.projects,
+        _ if only.starts_with("bug-") => {
+            let staged = &only["bug-".len()..];
+            let mut bug = all.projects["Jimboland"].bug.clone();
+            if let Some(bug) = &mut bug {
+                bug.tries = staged.parse().unwrap_or(12);
+                bug.beaten_ms = match staged {
+                    "beaten" => Some(ms + 500),
+                    "grave" => Some(ago(20)),
+                    _ => None,
+                };
+            }
+            kept.projects = [("Jimboland".to_owned(), Project { level: 1, bug })].into();
+            if staged == "fight" {
+                let ends = Some((ms + 6_000, false));
+                kept.runs = vec![run(2, id(3), RunKind::Test, ago(3), ends, "cargo test")];
+            }
+        }
         _ => {}
     }
     kept

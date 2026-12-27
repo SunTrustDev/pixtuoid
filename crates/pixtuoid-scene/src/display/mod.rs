@@ -13,7 +13,7 @@ mod list;
 mod order;
 pub(crate) mod pen;
 pub mod text;
-mod zones;
+pub(crate) mod zones;
 
 pub use crate::creatures::GatewayCard;
 pub(crate) use backdrop::{Backdrop, Covering};
