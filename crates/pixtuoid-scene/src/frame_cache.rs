@@ -21,6 +21,8 @@ pub struct FrameKey {
     pub frame_idx: usize,
     pub flip_x: bool,
     pub glow_tint: Option<Rgb>,
+    /// Whether its west arm is gone from the art, up in a piece of its own.
+    pub arm_up: bool,
     /// The grid the recolored art is authored on — 1 for the base sprite, `N`
     /// for its `@Nx` variant: the same frame at two densities is two images.
     pub density: crate::sprite::format::Density,
@@ -95,6 +97,7 @@ mod tests {
             frame_idx: 0,
             flip_x: false,
             glow_tint: None,
+            arm_up: false,
             density: crate::sprite::format::Density::ONE,
         }
     }

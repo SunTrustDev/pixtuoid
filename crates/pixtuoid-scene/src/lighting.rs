@@ -73,6 +73,25 @@ const SPILL_SILL: f32 = 0.32;
 /// The most the spill widens past the window on either side.
 const SPILL_MAX_WIDEN: u16 = 3;
 
+/// The colour an alarm washes the room in.
+pub(crate) const ALARM_RED: crate::sprite::Rgb = crate::sprite::Rgb {
+    r: 255,
+    g: 42,
+    b: 32,
+};
+/// How far a beacon's wash reaches: across most of a TV's office, so the
+/// whole room breathes with it.
+const ALARM_REACH: u16 = 120;
+/// The wash at the beacon's brightest: about two ramp steps, a tint and no
+/// floodlight.
+const ALARM_STRENGTH: f32 = 0.36;
+/// One pulse, well under a flash a second.
+const ALARM_PULSE_MS: u64 = 4_000;
+/// The wash between two pulses, as a share of its brightest.
+const ALARM_FLOOR: f32 = 0.4;
+/// The levels a pulse steps through: each one relights the whole room.
+const ALARM_LEVELS: u8 = 4;
+
 /// What an emitter is, for the painter choosing its colour.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum EmitterKind {
@@ -80,6 +99,7 @@ pub(crate) enum EmitterKind {
     DeskLamp,
     NeonGlow,
     WindowSpill,
+    Alarm,
 }
 
 /// The shape an emitter lights and how its light falls off across it, in
@@ -451,6 +471,27 @@ pub(crate) fn desk_screen_glow(
 fn neon_breath(elapsed_ms: u64, period_ms: u64, floor: f32) -> f32 {
     let phase = (elapsed_ms % period_ms) as f32 / period_ms as f32;
     floor + (1.0 - floor) * (libm::sinf(std::f32::consts::TAU * phase) * 0.5 + 0.5)
+}
+
+/// How brightly an alarm burns on `beat`, in steps from 0 to its brightest:
+/// one even glow at rest.
+pub(crate) fn alarm_level(beat: crate::anim::Beat) -> u8 {
+    let breath = neon_breath(beat.ms(), ALARM_PULSE_MS, 0.0);
+    (breath * f32::from(ALARM_LEVELS - 1)).round() as u8
+}
+
+/// The red wash of an alarm beacon at `at`, on `beat`.
+pub(crate) fn alarm_wash(at: Point, beat: crate::anim::Beat) -> Emitter {
+    let lit = f32::from(alarm_level(beat)) / f32::from(ALARM_LEVELS - 1);
+    Emitter {
+        kind: EmitterKind::Alarm,
+        light: Light::Halo {
+            centre: at,
+            radius: ALARM_REACH,
+            share: 1.0,
+        },
+        strength: ALARM_STRENGTH * (ALARM_FLOOR + (1.0 - ALARM_FLOOR) * lit),
+    }
 }
 
 /// The neon halo's strength at the tube: breathing, dimmed by daylight, and

@@ -10,6 +10,7 @@ use std::time::{Duration, SystemTime};
 use crate::anim::Motion;
 
 pub(crate) mod fireworks;
+pub(crate) mod forecast;
 #[cfg(test)]
 mod tests;
 
@@ -261,6 +262,28 @@ impl WeatherMix {
     /// Whether one weather holds, none coming in.
     pub(crate) fn is_pure(self) -> bool {
         self.from == self.to
+    }
+
+    /// The weather it shows most of.
+    pub(crate) fn leading(self) -> Weather {
+        if self.progress < 0.5 {
+            self.from
+        } else {
+            self.to
+        }
+    }
+
+    /// This mix hurried `share` of what is left of its way to `end`, one of
+    /// its ends.
+    pub(crate) fn settling(self, end: Weather, share: f32) -> Self {
+        if self.is_pure() {
+            return self;
+        }
+        let settled = if end == self.to { 1.0 } else { 0.0 };
+        Self {
+            progress: self.progress + (settled - self.progress) * share,
+            ..self
+        }
     }
 
     /// `element`'s share of the incoming weather, `0..=1`.
@@ -739,9 +762,12 @@ fn strike_start(bucket: u64) -> u64 {
     LIGHTNING.start(bucket, crate::splitmix_draw(bucket, 1))
 }
 
-/// The phase of the strike `beat` falls in under `policy`, or `None` when not
-/// mid-strike or at rest.
-fn strike_phase_at(beat: crate::anim::Beat, policy: WeatherPolicy) -> Option<StrikePhase> {
+/// The phase of the strike `beat` falls in under `forecast`, or `None` when
+/// not mid-strike or at rest.
+fn strike_phase_at(
+    beat: crate::anim::Beat,
+    forecast: impl Into<forecast::Forecast>,
+) -> Option<StrikePhase> {
     if beat.is_rest() {
         return None;
     }
@@ -750,7 +776,8 @@ fn strike_phase_at(beat: crate::anim::Beat, policy: WeatherPolicy) -> Option<Str
     let phase = LIGHTNING.phase(beat.ms(), strike_ms)?;
     // The storm's share at the strike's start: the share moving mid-strike
     // would otherwise cut its phases short of `STRIKE_PHASE_MS`.
-    let storm = policy
+    let storm = forecast
+        .into()
         .weather_at_ms(beat.wall_ms(strike_ms))
         .share(Element::Lightning, Weather::Storm);
     strikes(bucket, storm)
@@ -771,7 +798,7 @@ pub(crate) struct InteriorLight {
 /// The sky at one instant, sampled once per frame.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Sky {
-    policy: WeatherPolicy,
+    forecast: forecast::Forecast,
     weather: WeatherMix,
     body: SkyBody,
     moon_phase: f32,
@@ -782,21 +809,30 @@ pub(crate) struct Sky {
 }
 
 impl Sky {
-    pub(crate) fn at(timing: crate::anim::Timing, policy: WeatherPolicy) -> Self {
+    pub(crate) fn at(timing: crate::anim::Timing, forecast: impl Into<forecast::Forecast>) -> Self {
+        let forecast = forecast.into();
         let now = timing.now;
         let (moon_phase, moon_age) = (moon_phase_at(now), moon_age_at(now));
         let h = local_hour_frac(now);
         let nightfall = nightfall(h);
-        let weather = policy.weather_at(now);
-        let strike = strike_phase_at(timing.beat, policy);
-        let bursts = crate::holiday::fireworks_at(now).map_or([None; fireworks::LANES], |hues| {
-            fireworks::bursts_at(timing.beat, hues, |wall_ms| {
-                crate::holiday::finale_at(SystemTime::UNIX_EPOCH + Duration::from_millis(wall_ms))
-            })
-        });
+        let ms = crate::anim::epoch_ms(now);
+        let weather = forecast.weather_at_ms(ms);
+        let strike = strike_phase_at(timing.beat, forecast);
+        let bursts = match crate::holiday::fireworks_at(now) {
+            Some(hues) => fireworks::bursts_at(timing.beat, hues, |wall_ms| {
+                forecast.salutes(wall_ms)
+                    || crate::holiday::finale_at(
+                        SystemTime::UNIX_EPOCH + Duration::from_millis(wall_ms),
+                    )
+            }),
+            None if forecast.salute_shows(ms) => {
+                fireworks::salute_at(timing.beat, |wall_ms| forecast.salutes(wall_ms))
+            }
+            None => [None; fireworks::LANES],
+        };
         tracing::trace!(weather = ?weather, strike = ?strike, nightfall, "sky.at");
         Self {
-            policy,
+            forecast,
             weather,
             body: body_at(h, nightfall, moon_phase, moon_age),
             moon_phase,
@@ -827,9 +863,9 @@ impl Sky {
     }
 
     /// This sky under `weather` — a painter test's transition without the
-    /// clock arithmetic that places one. Its [`policy`](Self::policy) stays
-    /// as it was, so a `GlassWeather` built from it on a moving beat follows
-    /// the policy, not `weather`.
+    /// clock arithmetic that places one. Its [`forecast`](Self::forecast)
+    /// stays as it was, so a `GlassWeather` built from it on a moving beat
+    /// follows the forecast, not `weather`.
     #[cfg(test)]
     pub(crate) fn with_weather(self, weather: WeatherMix) -> Self {
         Self { weather, ..self }
@@ -839,9 +875,9 @@ impl Sky {
         self.weather
     }
 
-    /// The policy this sky was sampled under: the weather at any other instant.
-    pub(crate) fn policy(&self) -> WeatherPolicy {
-        self.policy
+    /// What this sky was sampled under: the weather at any other instant.
+    pub(crate) fn forecast(&self) -> forecast::Forecast {
+        self.forecast
     }
 
     pub(crate) fn body(&self) -> &SkyBody {

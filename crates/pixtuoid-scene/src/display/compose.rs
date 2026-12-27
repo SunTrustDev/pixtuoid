@@ -263,7 +263,10 @@ pub(crate) fn compose<'a>(
 ) -> DisplayList<'a> {
     let timing = conditions.motion.timing(now);
     let moment = Moment::resolve(
-        crate::sky::Sky::at(timing, conditions.weather),
+        crate::sky::Sky::at(
+            timing,
+            crate::sky::forecast::Forecast::of(conditions.weather, &frame.signals, now),
+        ),
         office.theme,
         frame.floor_place.altitude(),
         timing,
@@ -486,12 +489,14 @@ fn lights(
                 .lamp
         })
         .collect();
+    let alarm = crate::signals::marks::alarm_wash(frame, layout, moment.timing);
     let inputs = lights
         .spills
         .iter()
         .chain(&lights.floor_lamp)
         .chain(&lamps)
         .chain(std::iter::once(&lights.neon))
+        .chain(alarm.as_ref())
         .map(|&emitter| crate::display::light::ViewInputs {
             emitter,
             tint: crate::display::light::tint_of(emitter.kind, theme, frame.neon),
@@ -1338,6 +1343,12 @@ fn push_characters(
     for c in &frame.characters {
         let agent = &frame.agents[c.agent_idx];
         let pose = crate::character::SpritePose::of(c, agent, theme);
+        // A stamp paints on its own grid alone, and there the arm comes off.
+        let stamps = pen.density().get() == crate::signals::DENSITY;
+        let pose = (stamps && crate::signals::marks::raises_hand(&frame.signals, agent))
+            .then(|| pose.hand_up())
+            .flatten()
+            .unwrap_or(pose);
         // The frame `paint_figure` draws: an animation's frames need not
         // share a size.
         let base =
@@ -1377,7 +1388,10 @@ fn push_characters(
         );
         // Dust lies on the ground under its walker; the rest ride over them.
         let ride = |order: &mut Vec<(Span, PieceKind)>, beneath: bool| {
-            for r in riders.iter().filter(|r| r.effect.kind.beneath() == beneath) {
+            for r in riders.iter().filter(|r| {
+                r.effect.kind.beneath() == beneath
+                    && !(pose.arm_up && r.effect.kind == crate::effects::EffectKind::SleepZ)
+            }) {
                 if let Some(s) = r.span(span) {
                     order.push((s, PieceKind::Effect(*r)));
                 }

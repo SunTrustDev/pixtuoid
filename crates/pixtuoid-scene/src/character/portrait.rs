@@ -20,6 +20,7 @@ const STANDING: SpritePose = SpritePose {
     frame_idx: 0,
     flip_x: false,
     glow_tint: None,
+    arm_up: false,
 };
 
 impl OfficeArt {
@@ -104,6 +105,7 @@ mod tests {
         frame_idx: 0,
         flip_x: false,
         glow_tint: None,
+        arm_up: false,
     };
 
     /// `agent`'s standing figure as the office recolours and dresses it at

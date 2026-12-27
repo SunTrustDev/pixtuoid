@@ -770,7 +770,11 @@ pub fn render(
         crate::neon_sign::wall_board(world.scene, gateway, world.conditions.motion, world.now);
     let sky = crate::sky::Sky::at(
         world.conditions.motion.timing(world.now),
-        world.conditions.weather,
+        crate::sky::forecast::Forecast::of(
+            world.conditions.weather,
+            &world.scene.scene().signals,
+            world.now,
+        ),
     );
     raster.note = Some(FrameNote {
         repaint: None,

@@ -4744,6 +4744,7 @@ fn every_light_crossing_an_inset_edge_lifts_the_margin() {
                     EmitterKind::WindowSpill => "spill",
                     EmitterKind::FloorLamp => "floor lamp",
                     EmitterKind::DeskLamp => "desk lamp",
+                    EmitterKind::Alarm => "alarm",
                 };
                 crossed.insert(kind);
                 let light = list.lights_mut().remove(k);

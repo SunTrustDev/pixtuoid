@@ -11,7 +11,8 @@ use crate::atmosphere::Moment;
 use crate::dither::Dithered;
 use crate::layout::Size;
 use crate::outside::WindowView;
-use crate::sky::{Element, Weather, WeatherMix, WeatherPolicy};
+use crate::sky::forecast::Forecast;
+use crate::sky::{Element, Weather, WeatherMix};
 
 /// One frame's weather on every window: [`GlassWeather::of`] once per frame.
 /// Its fields are its whole key: two equal keys place equal marks.
@@ -32,16 +33,16 @@ enum Falling {
     AtRest(WeatherMix),
     /// Off rest: the weather at each mark's own loop time, so a frame paints
     /// the same whatever this instant's mix.
-    Moving(WeatherPolicy),
+    Moving(Forecast),
 }
 
 impl Falling {
-    /// On `beat`, under `policy`, with `now` the mix of this instant.
-    fn on(beat: Beat, policy: WeatherPolicy, now: impl FnOnce() -> WeatherMix) -> Self {
+    /// On `beat`, under `forecast`, with `now` the mix of this instant.
+    fn on(beat: Beat, forecast: impl Into<Forecast>, now: impl FnOnce() -> WeatherMix) -> Self {
         if beat.is_rest() {
             Self::AtRest(now())
         } else {
-            Self::Moving(policy)
+            Self::Moving(forecast.into())
         }
     }
 }
@@ -314,7 +315,7 @@ impl GlassWeather {
     pub(crate) fn of(moment: &Moment) -> Self {
         Self {
             veil: moment.look.glass_veil,
-            falling: Falling::on(moment.timing.beat, moment.sky.policy(), || {
+            falling: Falling::on(moment.timing.beat, moment.sky.forecast(), || {
                 moment.sky.weather()
             }),
             beat: moment.timing.beat,
@@ -326,7 +327,7 @@ impl GlassWeather {
     fn weather_on_beat(&self, loop_ms: u64) -> WeatherMix {
         match self.falling {
             Falling::AtRest(mix) => mix,
-            Falling::Moving(policy) => policy.weather_at_ms(self.beat.wall_ms(loop_ms)),
+            Falling::Moving(forecast) => forecast.weather_at_ms(self.beat.wall_ms(loop_ms)),
         }
     }
 
@@ -403,6 +404,7 @@ mod tests {
     use crate::display::pen::test_density;
     use crate::localclock::at_hour;
     use crate::sky::Sky;
+    use crate::sky::WeatherPolicy;
     use crate::sky::{TRANSITION_MS, WEATHER_CYCLE_MS};
 
     /// The windows in a run the tests sweep.
