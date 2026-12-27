@@ -240,6 +240,7 @@ pub(crate) fn tint_of(kind: EmitterKind, theme: &Theme, neon: crate::floor::Neon
         EmitterKind::DeskLamp => lighting.desk_lamp,
         EmitterKind::WindowSpill => lighting.sun_spill,
         EmitterKind::NeonGlow => crate::floor::neon_look(neon, theme).halo,
+        EmitterKind::Alarm => crate::lighting::ALARM_RED,
     }
 }
 

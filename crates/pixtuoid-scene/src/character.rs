@@ -8,6 +8,7 @@ use pixtuoid_core::AgentSlot;
 use crate::frame_cache::FrameCache;
 use crate::sim::{CharacterGlow, outfit_seed_for};
 
+pub(crate) mod arm;
 mod colors;
 mod hair;
 mod portrait;
@@ -15,8 +16,8 @@ mod portrait;
 pub(crate) mod test_support;
 
 #[cfg(test)]
-pub(crate) use colors::{HAIR_KEY, PANTS_KEY, SHIRT_KEY, SKIN_KEY};
-pub(crate) use colors::{agent_overrides, cap_ink, work_glow_tint};
+pub(crate) use colors::{HAIR_KEY, PANTS_KEY};
+pub(crate) use colors::{SHIRT_KEY, SKIN_KEY, agent_overrides, cap_ink, work_glow_tint};
 #[cfg(test)]
 pub(crate) use hair::dress;
 pub(crate) use hair::{Dress, dress_for, outline};
@@ -35,6 +36,8 @@ pub(crate) struct SpritePose {
     /// of typing agents shows their tools at a glance; `None` unless typing at
     /// a desk.
     pub(crate) glow_tint: Option<Rgb>,
+    /// Whether its west arm is up, and so gone from the art ([`arm`]).
+    pub(crate) arm_up: bool,
 }
 
 impl SpritePose {
@@ -55,7 +58,22 @@ impl SpritePose {
                 CharacterGlow::None => None,
                 CharacterGlow::Work => work_glow_tint(agent, &theme.tool_glow),
             },
+            arm_up: false,
         }
+    }
+
+    /// This pose with its west arm up, as `signals::marks` then draws it;
+    /// `None` for a figure on its way somewhere. A sleeper wakes to raise it.
+    pub(crate) fn hand_up(self) -> Option<Self> {
+        let anim_name = match self.anim_name {
+            Piece::SeatedSleeping | Piece::SeatedSleepingAlt => Piece::Seated,
+            other => other,
+        };
+        arm::shoulder(anim_name).map(|_| Self {
+            anim_name,
+            arm_up: true,
+            ..self
+        })
     }
 }
 
@@ -105,7 +123,10 @@ fn recolor<'c>(
     // change so the cache drops the agent's stale recolors before the lookup.
     cache.note_outfit_seed(key.frame.agent_id, key.outfit);
     let frame = cache.get_or_make(key.frame.clone(), || {
-        let bare = dense.recolorable.recolored(&key.palette);
+        let mut bare = dense.recolorable.recolored(&key.palette);
+        if key.frame.arm_up {
+            arm::take_off(&mut bare, key.frame.anim_name);
+        }
         // Dressed before the facing flip: a style's layers are drawn for the
         // art as authored. The agent id and the art's density pick the style,
         // and the cache's key carries both.
@@ -173,6 +194,7 @@ fn character_key_at(
         frame_idx,
         flip_x,
         glow_tint,
+        arm_up,
     } = pose;
     let density = dense.density;
     CharacterKey {
@@ -182,6 +204,7 @@ fn character_key_at(
             frame_idx,
             flip_x,
             glow_tint,
+            arm_up,
             density,
         },
         outfit: outfit_seed_for(agent),
@@ -251,6 +274,7 @@ mod tests {
             frame_idx: 0,
             flip_x: false,
             glow_tint: None,
+            arm_up: false,
         };
         let coffee = pack.inner().variants_of(Piece::HoldingCoffee)[&density].frame_ms();
         let coworker = character_frame(pose, agent, pack, scale, &mut cache)

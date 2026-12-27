@@ -156,7 +156,14 @@ impl<'a> PaintCtx<'a> {
             layout,
             pack,
             timing,
-            sky: crate::sky::Sky::at(timing, world.conditions.weather),
+            sky: crate::sky::Sky::at(
+                timing,
+                crate::sky::forecast::Forecast::of(
+                    world.conditions.weather,
+                    &world.scene.scene().signals,
+                    world.now,
+                ),
+            ),
             window_sky: None,
             buf,
             cache: &mut caches.sprites,

@@ -2,6 +2,8 @@
 //! `cargo run -p pixtuoid-scene --example signals_preview -- <out dir> [frames] [step ms] [warm-up s] [only]`
 //! writes `<out dir>/<n>.ppm`, each `step ms` after the last. `only` keeps one
 //! family: `marks`, `talks`, `runs`, `wins`, `projects`.
+//! Of the marks alone: `webs` (nobody has waited yet, so step by minutes),
+//! `hands`, `fire`, `storm` and `release`.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -231,6 +233,30 @@ fn signals(cast: &[Actor], now: SystemTime, only: Option<&str>) -> Signals {
         "runs" => kept.runs = all.runs,
         "wins" => kept.wins = all.wins,
         "projects" => kept.projects = all.projects,
+        "webs" => {
+            let waits = |n| (id(n), agent(Some((WaitKind::Job, 0, true)), None, 0));
+            kept.agents = (0..cast.len()).map(waits).collect();
+        }
+        "hands" => {
+            let waits = |n: usize| {
+                let secs = if n % 2 == 0 { 10 } else { 150 };
+                (id(n), agent(Some((WaitKind::User, secs, false)), None, 0))
+            };
+            kept.agents = (0..cast.len()).map(waits).collect();
+        }
+        "fire" => {
+            kept.agents = [(0, 6), (1, 2), (3, 4), (4, 7)]
+                .map(|(n, times)| (id(n), agent(None, Some(times), 90)))
+                .into();
+        }
+        "storm" => {
+            let failed = |n: usize| {
+                let end = Some((ago(75), false));
+                run(n as u64, id(n), RunKind::Test, ago(100), end, "ctest")
+            };
+            kept.runs = vec![failed(1), failed(2)];
+        }
+        "release" => kept.wins = vec![win(1, "M2Core", WinKind::Release, ago(5), "v1.4.0")],
         _ => {}
     }
     kept

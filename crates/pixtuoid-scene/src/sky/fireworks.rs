@@ -35,6 +35,8 @@ const _: () = assert!(
         .period_ms
         .is_multiple_of(BURSTS.phase_ms * LANES as u64)
 );
+/// How long one burst is in the sky.
+pub(crate) const BURST_MS: u64 = BURSTS.run_ms();
 /// How far in from either end of the bays' span a burst's heart stands, as
 /// a share of it, so a burst opens over the city rather than at its edge.
 const X_MARGIN: f32 = 0.1;
@@ -51,6 +53,9 @@ pub(crate) enum Hue {
     Blue,
     Violet,
 }
+
+/// Every hue: what New Year's fireworks and a release's burst in.
+pub(crate) const EVERY_HUE: [Hue; 5] = [Hue::Gold, Hue::Red, Hue::Green, Hue::Blue, Hue::Violet];
 
 /// One phase of a burst.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,6 +120,19 @@ pub(crate) fn bursts_at(
     hues: &[Hue],
     finale: impl Fn(u64) -> bool,
 ) -> [Option<Burst>; LANES] {
+    fired(beat, hues, |all_night, ms| all_night || finale(ms))
+}
+
+/// The bursts in the sky on `beat` of a show with no night round it: every
+/// lane fires each burst that starts while `during` holds of its wall ms, and
+/// none is cut short.
+pub(crate) fn salute_at(beat: Beat, during: impl Fn(u64) -> bool) -> [Option<Burst>; LANES] {
+    fired(beat, &EVERY_HUE, |_, ms| during(ms))
+}
+
+/// The bursts in the sky on `beat`, a lane firing one where `fires` holds of
+/// whether it is an all-night lane and of the burst's start in wall ms.
+fn fired(beat: Beat, hues: &[Hue], fires: impl Fn(bool, u64) -> bool) -> [Option<Burst>; LANES] {
     std::array::from_fn(|lane| {
         if beat.is_rest() {
             return None;
@@ -126,7 +144,7 @@ pub(crate) fn bursts_at(
         let bucket = BURSTS.bucket(ms);
         let mut draws = crate::Rng::new(bucket.wrapping_mul(LANES as u64).wrapping_add(lane));
         let start = BURSTS.start(bucket, draws.draw());
-        if !all_night && !finale(beat.wall_ms(start + shift)) {
+        if !fires(all_night, beat.wall_ms(start + shift)) {
             return None;
         }
         let phase = *BURST.get(BURSTS.phase(ms, start)?)?;

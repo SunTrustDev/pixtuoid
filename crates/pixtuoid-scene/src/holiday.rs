@@ -23,7 +23,7 @@ fn festive_day(local: DateTime) -> Date {
 }
 
 /// The hues New Year's fireworks burst in.
-const NEW_YEAR_HUES: [Hue; 5] = [Hue::Gold, Hue::Red, Hue::Green, Hue::Blue, Hue::Violet];
+const NEW_YEAR_HUES: [Hue; 5] = crate::sky::fireworks::EVERY_HUE;
 
 /// The hues of the fireworks lit at `now`: after dusk on the night a holiday
 /// lights them, its
