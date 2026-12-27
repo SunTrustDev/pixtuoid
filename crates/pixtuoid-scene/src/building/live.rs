@@ -10,10 +10,10 @@ use pixtuoid_core::{AgentId, SceneState};
 use super::ink::{
     GLYPH_W, LINE, LINE_H, Rect, boxed, drawn, fill, outlined, ring, stamp, text_w, write,
 };
-use super::plan::{
-    ALARM_W, BAND_H, BASEMENT_H, MORE_W, Plan, Room, SHAFT_W, SLAB_H, Stature, hue_of,
-};
+use super::plan::{BAND_H, BASEMENT_H, MORE_W, Plan, Room, SHAFT_W, SLAB_H, Stature, hue_of};
+use super::turn::Turn;
 use crate::anim::Easing;
+use crate::nameplate::Nameplate;
 use crate::signals::art;
 use crate::signals::rooms::{Rack, rack, trophy};
 use crate::sprite::{Frame, Rgb, RgbBuffer};
@@ -21,7 +21,13 @@ use crate::theme::Theme;
 
 /// What the user has to answer.
 const ALARM: Rgb = Rgb::from_u32(0xff_dc28);
-const ALARM_HOT: Rgb = Rgb::from_u32(0xff_f8c0);
+/// Who is done and waits for the user's next word.
+const DONE: Rgb = Rgb::from_u32(0xff_a828);
+/// Who fails again and again, and how strong its light is.
+const TROUBLE: Rgb = Rgb::from_u32(0xf0_3028);
+const TROUBLE_LIT: f32 = 0.7;
+/// How much of the light one forgotten has lost.
+const GLOOM: f32 = 0.55;
 /// What is stuck, answered by nobody.
 const STUCK: Rgb = Rgb::from_u32(0xff_8a5c);
 const WORKING: Rgb = Rgb::from_u32(0x6c_e88c);
@@ -38,36 +44,66 @@ fn pulse(ms: u64) -> f32 {
     Easing::Smoothstep.apply(1.0 - (2.0 * t - 1.0).abs())
 }
 
-/// The `!` over `room`, somebody in it waiting for the user, and its walls lit
-/// with it.
-pub(super) fn alarm(buf: &mut RgbBuffer, room: &Room, name_over: bool, ms: u64) {
-    let swell = pulse(ms);
-    let ink = ALARM.mix(ALARM_HOT, swell);
-    ring(buf, room.at, 2, ink);
-    let (x, top, room_h) = if name_over {
-        (room.at.right() - ALARM_W, room.at.y, BAND_H)
-    } else {
-        let x = room.at.x + 2 + text_w(&room.name) + GLYPH_W / 2;
-        (x, room.at.y, room.at.h)
-    };
-    // It swells by a row over and under.
-    let bar_h = if swell > 0.5 { 11 } else { 9 };
-    let y = top + (room_h - bar_h - 5) / 2 + i32::from(name_over);
-    let (head, neck) = (
-        Rect::new(x + 1, y, 6, bar_h - 4),
-        Rect::new(x + 2, y + bar_h - 4, 4, 4),
-    );
-    let dot = Rect::new(x + 2, y + bar_h + 1, 4, 4);
-    for part in [head, neck, dot] {
-        fill(buf, part.inset(-1), LINE);
-    }
-    for part in [head, neck, dot] {
-        fill(buf, part, ink);
+/// How much of a desk's wall its light takes, bright or dim: a warm one that
+/// lets a blue wall through is a grey one.
+const LIT: f32 = 0.92;
+/// How much of its colour a light keeps at its dimmest.
+const DIMMEST: f32 = 0.45;
+/// How much brighter the beam in its middle is, and the beam's half width at
+/// the ceiling.
+const BEAM: f32 = 0.3;
+const BEAM_FROM: i32 = 6;
+/// How far the light over whoever is first dims between two pulses.
+const DIMS: f32 = 0.6;
+
+/// The wall of `bay` lit in `ink`, `level` strong, with a beam down onto its desk.
+fn light(buf: &mut RgbBuffer, bay: Rect, ink: Rgb, level: f32) {
+    let ink = LINE.mix(ink, DIMMEST + (1.0 - DIMMEST) * level);
+    wash(buf, bay, ink, LIT);
+    let reach = (bay.w / 2 - BEAM_FROM).max(0);
+    for down in 0..bay.h {
+        let half = (BEAM_FROM + reach * down / bay.h.max(1)).min(bay.w / 2);
+        let row = Rect::new(bay.x + bay.w / 2 - half, bay.y + down, 2 * half, 1);
+        wash(buf, row, SELECTED, level * BEAM);
     }
 }
 
-/// How many more are in `room` than it shows.
-pub(super) fn more(buf: &mut RgbBuffer, room: &Room, theme: &Theme) {
+/// `r` with `share` of `ink` in it.
+fn wash(buf: &mut RgbBuffer, r: Rect, ink: Rgb, share: f32) {
+    for y in r.y..r.bottom() {
+        for x in r.x..r.right() {
+            let (Ok(x), Ok(y)) = (u16::try_from(x), u16::try_from(y)) else {
+                continue;
+            };
+            if x < buf.width() && y < buf.height() {
+                buf.put(x, y, buf.get(x, y).mix(ink, share));
+            }
+        }
+    }
+}
+
+/// The light over the desk of one who waits for the user: amber that grows with
+/// the wait, or a question's yellow. That of whoever is `first` pulses, and no
+/// other.
+pub(super) fn call(buf: &mut RgbBuffer, bay: Rect, turn: Turn, first: bool, ms: u64) {
+    let dims = if first { DIMS * (1.0 - pulse(ms)) } else { 0.0 };
+    let ink = if turn.asks { ALARM } else { DONE };
+    light(buf, bay, ink, turn.loudness() * (1.0 - dims));
+}
+
+/// The red light over one whose calls keep failing.
+pub(super) fn trouble(buf: &mut RgbBuffer, bay: Rect) {
+    light(buf, bay, TROUBLE, TROUBLE_LIT);
+}
+
+/// The dark one forgotten sits in.
+pub(super) fn unlit(buf: &mut RgbBuffer, bay: Rect) {
+    wash(buf, bay, LINE, GLOOM);
+}
+
+/// How many more are in `room` than it shows, lit when one of them `calls` for
+/// the user.
+pub(super) fn more(buf: &mut RgbBuffer, room: &Room, theme: &Theme, calls: bool) {
     if room.more.is_empty() {
         return;
     }
@@ -80,8 +116,13 @@ pub(super) fn more(buf: &mut RgbBuffer, room: &Room, theme: &Theme) {
         text_w(&text) + 2,
         LINE_H,
     );
-    fill(buf, plate, theme.ui.tooltip_bg);
-    write(buf, (plate.x + 1, plate.y), &text, theme.ui.tooltip_title);
+    let (back, ink) = if calls {
+        (DONE, LINE)
+    } else {
+        (theme.ui.tooltip_bg, theme.ui.tooltip_title)
+    };
+    fill(buf, plate, back);
+    write(buf, (plate.x + 1, plate.y), &text, ink);
 }
 
 /// How long a puff of smoke rises, and how many rise at once.
@@ -280,7 +321,6 @@ impl Props {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Counts {
     pub(super) working: usize,
-    pub(super) waiting: usize,
     pub(super) stuck: usize,
     /// Nobody answers for the company: its counts are old.
     pub(super) offline: bool,
@@ -316,14 +356,6 @@ impl Counts {
             };
             let working = if self.working > 0 { WORKING } else { NOBODY };
             let mut words = vec![(word(self.working, "working", "work"), working)];
-            if self.waiting > 0 {
-                let long = if self.waiting == 1 {
-                    "waits for you"
-                } else {
-                    "wait for you"
-                };
-                words.push((word(self.waiting, long, "you"), ALARM));
-            }
             if self.stuck > 0 {
                 words.push((word(self.stuck, "stuck", "stuck"), STUCK));
             }
@@ -338,6 +370,41 @@ impl Counts {
     }
 }
 
+/// Whom the user is to see to next.
+#[derive(Debug)]
+pub(super) struct Next {
+    pub(super) turn: Turn,
+    pub(super) project: String,
+    /// How many wait after it.
+    pub(super) others: usize,
+}
+
+impl Next {
+    /// The sign's words in `w`: the project's name is cut to what the rest leaves.
+    fn words(&self, w: i32) -> Vec<(String, Rgb)> {
+        let (says, ink) = if self.turn.asks {
+            (" asks you", ALARM)
+        } else {
+            (": your turn", DONE)
+        };
+        let mut words = Vec::new();
+        if self.others > 0 {
+            words.push((format!("+{}", self.others), NOBODY));
+        }
+        let mut says = says.to_owned();
+        if self.turn.for_ms >= 60_000 {
+            says.push(' ');
+            says.push_str(&crate::cutaway::replay::spent(self.turn.for_ms));
+        }
+        let others = words.iter().map(|(word, _)| text_w(word) + WORD_GAP);
+        let left = (w - others.sum::<i32>() - text_w(&says)) / GLYPH_W;
+        let name = Nameplate::bare(&self.project);
+        let name = name.fit(u16::try_from(left).unwrap_or(0));
+        words.insert(0, (format!("{}{says}", name.trim_end()), ink));
+        words
+    }
+}
+
 /// The columns between two words of the sign.
 const WORD_GAP: i32 = 2 * GLYPH_W;
 
@@ -346,8 +413,14 @@ fn words_w(words: &[(String, Rgb)]) -> i32 {
     words.iter().map(|(w, _)| text_w(w)).sum::<i32>() + gaps * WORD_GAP
 }
 
-/// The roof: its flag, its mast, the day's cups and the sign.
-pub(super) fn roof(buf: &mut RgbBuffer, plan: &Plan, (counts, cups): (Counts, usize), ms: u64) {
+/// The roof: its flag, its mast, the day's cups and the sign, which says who is
+/// `next` for the user, else how everybody does.
+pub(super) fn roof(
+    buf: &mut RgbBuffer,
+    plan: &Plan,
+    (counts, next, cups): (Counts, Option<&Next>, usize),
+    ms: u64,
+) {
     let tower = plan.tower;
     let roof = tower.y - SLAB_H;
 
@@ -369,7 +442,11 @@ pub(super) fn roof(buf: &mut RgbBuffer, plan: &Plan, (counts, cups): (Counts, us
     flag(buf, (pole.x, pole.y), ms);
 
     let room = tower.w - 2 * (POLE.0 + FLAG_SIZE.0);
-    let words = counts.words(room - 2 * GLYPH_W);
+    let within = room - 2 * GLYPH_W;
+    let words = match next.filter(|_| !counts.offline) {
+        Some(next) => next.words(within),
+        None => counts.words(within),
+    };
     let w = words_w(&words) + 2 * GLYPH_W;
     let sign = Rect::new(
         tower.x + (tower.w - w) / 2,

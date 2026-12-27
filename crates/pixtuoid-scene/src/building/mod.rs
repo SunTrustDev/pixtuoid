@@ -36,12 +36,16 @@ mod shell;
 mod sky;
 #[cfg(test)]
 mod tests;
+mod turn;
+
+pub use turn::first_in_line;
 
 use live::{Counts, Elevator, Props};
 use people::{Act, Mood, People, Sitter};
 use plan::{Plan, Seating};
 use shell::Shell;
 use sky::Backdrop;
+use turn::turns;
 
 /// The company's building, drawn a picture at a time.
 #[derive(Debug)]
@@ -128,16 +132,31 @@ impl Building {
         live::server_room(buf, &plan, (scene, theme), ms);
         let mood = |id: AgentId| -> Option<Mood> {
             let agent = scene.agents.get(&id)?;
-            Some(Mood::of(agent, scene.signals.agents.get(&id), theme))
+            Some(Mood::of(agent, scene.signals.agents.get(&id), theme, ms))
         };
         let (stature, name_over) = (plan.fit.stature, plan.fit.name_over);
+        let turns = turns(scene, ms);
+        let turn_of = |id: AgentId| turns.iter().find(|turn| turn.id == id).copied();
+        // A light over one desk is its own: whoever sits beside it, on another
+        // session or another project, keeps the room's.
+        for room in plan.storeys.iter().flat_map(|storey| &storey.rooms) {
+            for (id, x) in room.sitters() {
+                let bay = room.bay(x, plan.fit);
+                match (turn_of(id), mood(id)) {
+                    (Some(turn), _) => {
+                        let first = turns.first() == Some(&turn);
+                        live::call(buf, bay, turn, first, ms);
+                    }
+                    (None, Some(mood)) if mood.act == Act::Forgotten => live::unlit(buf, bay),
+                    (None, Some(mood)) if mood.lost => live::trouble(buf, bay),
+                    _ => {}
+                }
+            }
+        }
         let mut trays = BTreeMap::new();
         for room in plan.storeys.iter().flat_map(|storey| &storey.rooms) {
             let floor = room.at.bottom();
             let tray = stature.tray();
-            if (room.everyone()).any(|id| mood(id).is_some_and(|mood| mood.act == Act::Asks)) {
-                live::alarm(buf, room, name_over, ms);
-            }
             for (id, x) in room.sitters() {
                 let (Some(agent), Some(mood)) = (scene.agents.get(&id), mood(id)) else {
                     continue;
@@ -158,7 +177,8 @@ impl Building {
                     live::smoke(buf, (x + vent.0, floor - vent.1), (rise, wide), ms);
                 }
             }
-            live::more(buf, room, theme);
+            let calls = room.more.iter().any(|&id| turn_of(id).is_some());
+            live::more(buf, room, theme, calls);
             let end = room.at.right() - ink::GLYPH_W;
             trays.extend(room.more.iter().map(|&id| (id, (end, floor - tray.1))));
         }
@@ -168,7 +188,6 @@ impl Building {
         };
         for id in plan::present(scene).map(|agent| agent.agent_id) {
             match mood(id) {
-                Some(Mood { act: Act::Asks, .. }) => counts.waiting += 1,
                 Some(mood) if mood.stuck() => counts.stuck += 1,
                 Some(Mood {
                     act: Act::Works(_) | Act::Waits,
@@ -178,7 +197,15 @@ impl Building {
             }
         }
         let cups = live::cups(&scene.signals, now);
-        live::roof(buf, &plan, (counts, cups), ms);
+        let next = turns.first().and_then(|turn| {
+            let project = scene.project_of(scene.agents.get(&turn.id)?);
+            Some(live::Next {
+                turn: *turn,
+                project: plan::name_of(project.as_ref()).to_owned(),
+                others: turns.len() - 1,
+            })
+        });
+        live::roof(buf, &plan, (counts, next.as_ref(), cups), ms);
         live::chosen(buf, &plan, self.selected);
         (self.props).notes(buf, &scene.signals, &trays, ms);
         self.plan = Some(plan);

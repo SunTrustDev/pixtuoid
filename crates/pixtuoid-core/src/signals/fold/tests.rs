@@ -277,6 +277,10 @@ fn two_real_failures_show_and_the_same_ones_success_clears_them() {
     );
     rig.ran(LEAD_ID, "cargo test", Outcome::Failed, None);
     assert_eq!(failing(&mut rig), Some(2));
+    rig.rest(LEAD_ID);
+    assert_eq!(failing(&mut rig), None, "it is done");
+    rig.note(LEAD_ID, What::Prompted);
+    assert_eq!(failing(&mut rig), Some(2));
     rig.passes(LEAD_ID, "cargo test");
     assert_eq!(failing(&mut rig), None);
     // A refusal, or an edit that didn't apply, says nothing of a program.
@@ -443,4 +447,49 @@ fn strain_follows_the_last_minutes() {
     let strain = |s: Signals| s.agents.get(&id(LEAD_ID)).map_or(0, |a| a.strain);
     assert!(strain(rig.after(0)) >= 50);
     assert_eq!(strain(rig.after(STRAIN_WINDOW)), 0);
+}
+
+#[test]
+fn a_session_is_done_once_its_lead_and_every_helper_rest() {
+    let mut rig = Rig::new(&["Alpha"]);
+    let done = |rig: &mut Rig, ms| {
+        let mut signals = rig.after(ms);
+        assert_eq!(
+            signals.agents.remove(&id("Alpha")).and_then(|a| a.done_ms),
+            None
+        );
+        signals.agents.remove(&id(LEAD_ID)).and_then(|a| a.done_ms)
+    };
+    rig.turn(
+        "Alpha",
+        vec![("b", Tool::Script(Some(steps("cargo test"))))],
+    );
+    rig.rest(LEAD_ID);
+    assert_eq!(done(&mut rig, MINUTE), None, "a helper still works");
+    rig.ended("Alpha", "b", End::Done(Box::default()));
+    rig.rest("Alpha");
+    let since = rig.now;
+    assert_eq!(done(&mut rig, HOUR), Some(since));
+    assert_eq!(done(&mut rig, DONE_SHOWN), None, "left for good");
+    rig.note(LEAD_ID, What::Prompted);
+    assert_eq!(done(&mut rig, 0), None);
+    rig.rest(LEAD_ID);
+    assert_eq!(done(&mut rig, 0), Some(rig.now));
+}
+
+#[test]
+fn a_session_with_a_job_to_come_is_not_done() {
+    let mut rig = Rig::new(&[]);
+    rig.turn(
+        LEAD_ID,
+        vec![("b", Tool::Script(Some(steps("cargo build"))))],
+    );
+    rig.ended(
+        LEAD_ID,
+        "b",
+        End::Background(vec![job("j", JobState::Running, false)]),
+    );
+    rig.rest(LEAD_ID);
+    let lead = rig.after(HOUR).agents.remove(&id(LEAD_ID));
+    assert_eq!(lead.and_then(|a| a.done_ms), None);
 }

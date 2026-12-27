@@ -41,6 +41,10 @@ const GONE: u64 = 3 * HOUR;
 /// How long an answer from outside its session is waited for.
 const OUTSIDE_ANSWER: u64 = 30 * MINUTE;
 
+/// How long a session that is done is the user's to go on with: left for
+/// longer, it was left for good.
+const DONE_SHOWN: u64 = 4 * HOUR;
+
 /// How old a failure can be and still count with the next.
 const FAILING_WINDOW: u64 = 15 * MINUTE;
 /// The failures in a row that show.
@@ -102,8 +106,8 @@ pub(super) struct Agent {
     /// Its latest note.
     pub(super) heard_ms: u64,
     pub(super) exited: bool,
-    /// It ended its turn, and nothing has come since.
-    resting: bool,
+    /// When it ended its turn, nothing having come since.
+    rested_ms: Option<u64>,
     open: HashMap<Key, Open>,
     ended: VecDeque<Key>,
     /// What it left running: the helper that does it, when one does.
@@ -158,7 +162,7 @@ impl Agent {
             project: None,
             heard_ms: 0,
             exited: false,
-            resting: false,
+            rested_ms: None,
             open: HashMap::new(),
             ended: VecDeque::new(),
             jobs: HashMap::new(),
@@ -196,7 +200,7 @@ impl Agent {
             Doing::User
         } else if self.waits.is_some() {
             Doing::Wait
-        } else if !self.resting {
+        } else if self.rested_ms.is_none() {
             Doing::Work
         } else if self.jobs.is_empty() {
             Doing::Idle
@@ -230,6 +234,8 @@ impl Agent {
         let (_, last) = self.failures.last()?;
         let shows = self.failures.len() >= FAILING_FROM
             && !self.exited
+            // Done, it fails at nothing any more.
+            && self.rested_ms.is_none()
             && now.saturating_sub(*last) < FAILING_WINDOW;
         shows.then(|| Failing {
             times: u32::try_from(self.failures.len()).unwrap_or(u32::MAX),
@@ -354,7 +360,7 @@ impl Fold {
                 rests,
             } => {
                 agent.exited = false;
-                agent.resting = rests;
+                agent.rested_ms = rests.then_some(at);
                 agent.turns.push_back((at, calls.len() as u64, tokens));
                 while (agent.turns.front())
                     .is_some_and(|(t, ..)| at.saturating_sub(*t) > STRAIN_WINDOW)
@@ -460,7 +466,7 @@ impl Fold {
         let held = known.and_then(|open| open.run);
         let job = known.and_then(|open| open.job);
         if new {
-            agent.resting = false;
+            agent.rested_ms = None;
             match &call.tool {
                 Tool::Wait => {
                     agent.waits.get_or_insert(Waits { since_ms: at });
@@ -804,7 +810,7 @@ impl Fold {
 
     /// [`Self::expecting`], by what `agent` does itself.
     fn expects_alone(&self, agent: &Agent, now: u64) -> bool {
-        let moves = agent.waits.is_none() && !agent.resting;
+        let moves = agent.waits.is_none() && agent.rested_ms.is_none();
         let unknown_helper = |helper: &Option<String>| match helper {
             // One it can be seen working by its own transcript.
             Some(name) => self.called(agent.who.id, name).is_none(),
@@ -854,6 +860,30 @@ impl Fold {
             since_ms,
             idle: !expecting.contains(&own) && now.saturating_sub(since_ms) >= patience,
         })
+    }
+
+    /// Since when `lead`'s session waits for the user's next word, as
+    /// [`AgentSignals::done_ms`] tells it.
+    fn done_since(&self, lead: &Agent, now: u64) -> Option<u64> {
+        let rested = lead.rested_ms?;
+        // A service runs on whether or not anybody works.
+        let more_to_come = lead.exited
+            || lead.who.parent.is_some()
+            || lead.asks_user().is_some()
+            || !lead.jobs.is_empty()
+            || (lead.asked_outside).is_some_and(|at| now.saturating_sub(at) < OUTSIDE_ANSWER);
+        if more_to_come {
+            return None;
+        }
+        let mut since = rested;
+        let own = lead.who.id;
+        for helper in (self.agents.values()).filter(|a| a.who.lead == own && a.who.id != own) {
+            if helper.rested_ms.is_none() && helper.is_there(now) {
+                return None;
+            }
+            since = since.max(helper.heard_ms);
+        }
+        (now.saturating_sub(since) < DONE_SHOWN).then_some(since)
     }
 
     /// Who waits for nothing at `now`, as [`Wait::idle`] marks it.
@@ -916,6 +946,7 @@ impl Fold {
             .filter_map(|agent| {
                 let signals = AgentSignals {
                     wait: self.wait_of(agent, &expecting, now),
+                    done_ms: self.done_since(agent, now),
                     failing: agent.failing(now),
                     strain: if agent.exited { 0 } else { agent.strain(now) },
                 };
@@ -948,7 +979,7 @@ impl Agent {
     /// Something came for it to act on.
     fn wake(&mut self) {
         self.exited = false;
-        self.resting = false;
+        self.rested_ms = None;
         self.waits = None;
     }
 

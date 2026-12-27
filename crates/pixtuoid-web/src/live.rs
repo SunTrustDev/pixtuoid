@@ -351,6 +351,30 @@ impl LiveOffice {
         self.go_to(self.building.selected(), now_ms);
     }
 
+    /// The agent who waits for the user and is to be seen to first, as
+    /// [`agent_at`](Self::agent_at) names one.
+    pub fn first_in_line(&self, now_ms: f64) -> Option<String> {
+        let now = pixtuoid_scene::anim::from_epoch_ms(now_ms);
+        let id = pixtuoid_scene::building::first_in_line(self.remote.scene(), now)?;
+        Some(id.raw().to_string())
+    }
+
+    /// Go from the whole company to whoever is first in line, picked and their
+    /// card open; whether anybody is.
+    pub fn go_to_first(&mut self, now_ms: f64) -> bool {
+        let now = pixtuoid_scene::anim::from_epoch_ms(now_ms);
+        let scene = self.remote.scene();
+        let first = pixtuoid_scene::building::first_in_line(scene, now)
+            .and_then(|id| Some((id, scene.agents.get(&id)?.desk?.floor)));
+        let Some((id, floor)) = first else {
+            return false;
+        };
+        self.building.select(floor);
+        self.enter_building(now_ms);
+        self.pick.open_on(id);
+        true
+    }
+
     /// The floor at pixel `(x, y)` of the whole company's picture.
     pub fn building_at(&mut self, x: u16, y: u16, pick: bool) -> Option<usize> {
         let floor = self.building.floor_at(x, y)?;

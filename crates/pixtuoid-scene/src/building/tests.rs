@@ -224,50 +224,90 @@ fn an_empty_company_draws_at_any_size() {
 
 /// Whoever waits for the user lights their room, by their slot's state or by
 /// their signal, at a desk or among the `+N`; one waiting for a job doesn't.
-#[test]
-fn only_a_wait_for_the_user_lights_the_alarm() {
-    let quiet = company(&[(0, "a", 30)]);
-    let alarmed = |scene: &SceneState| {
-        let mut building = building();
-        let at = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
-        let was = building.draw(&quiet, &NORMAL, at, PX).clone();
-        let plan = building.plan.clone().expect("drawn");
-        let room = plan.storeys[0].rooms[0].at;
-        let (Ok(x), Ok(y)) = (u16::try_from(room.x), u16::try_from(room.y + room.h / 2)) else {
-            panic!("the room is off the picture");
-        };
-        let is = building.draw(scene, &NORMAL, at, PX);
-        was.get(x, y) != is.get(x, y)
-    };
-    let plan = plan_of(&quiet, PX);
-    let room = &plan.storeys[0].rooms[0];
-    let seated = room.seats[0].expect("somebody sits first");
-    let unseen = *room.more.last().expect("premise: more than the room shows");
-    let wait = |id: AgentId, kind| {
-        let mut scene = quiet.clone();
-        let wait = Wait {
+const EPOCH_S: u64 = 1_800_000_000;
+const MINUTE_MS: u64 = 60_000;
+
+/// `scene` with `signals` of its agents.
+fn told(scene: &SceneState, signals: &[(AgentId, AgentSignals)]) -> SceneState {
+    let mut scene = scene.clone();
+    scene.signals = Arc::new(Signals {
+        agents: signals.iter().cloned().collect(),
+        ..Signals::default()
+    });
+    scene
+}
+
+fn waits(kind: WaitKind) -> AgentSignals {
+    AgentSignals {
+        wait: Some(Wait {
             kind,
-            since_ms: 0,
+            since_ms: EPOCH_S * 1_000 - MINUTE_MS,
             idle: false,
-        };
-        let signals = AgentSignals {
-            wait: Some(wait),
-            ..AgentSignals::default()
-        };
-        scene.signals = Arc::new(Signals {
-            agents: [(id, signals)].into(),
-            ..Signals::default()
-        });
-        scene
+        }),
+        ..AgentSignals::default()
+    }
+}
+
+fn done(minutes: u64) -> AgentSignals {
+    AgentSignals {
+        done_ms: Some(EPOCH_S * 1_000 - minutes * MINUTE_MS),
+        ..AgentSignals::default()
+    }
+}
+
+/// Two sessions of one project and one of another share a floor: the light over
+/// one that waits for the user leaves the others' desks as they were.
+#[test]
+fn a_call_lights_the_callers_desk_and_nobody_elses() {
+    let quiet = company(&[(0, "a", 2), (0, "b", 1)]);
+    let at = SystemTime::UNIX_EPOCH + Duration::from_secs(EPOCH_S);
+    let plan = plan_of(&quiet, PX);
+    let desks: Vec<(AgentId, Rect)> = (plan.storeys[0].rooms.iter())
+        .flat_map(|room| (room.sitters()).map(|(id, x)| (id, room.bay(x, plan.fit))))
+        .collect();
+    assert_eq!(desks.len(), 3);
+    let lit = |signals: AgentSignals| -> Vec<bool> {
+        let mut building = building();
+        let was = building.draw(&quiet, &NORMAL, at, PX).clone();
+        let is = building.draw(&told(&quiet, &[(desks[1].0, signals)]), &NORMAL, at, PX);
+        (desks.iter())
+            .map(|(_, bay)| {
+                let columns =
+                    (bay.x..bay.right()).flat_map(|x| (bay.y..bay.bottom()).map(move |y| (x, y)));
+                let differ = columns.filter(|&(x, y)| {
+                    let (x, y) = (u16::try_from(x).unwrap_or(0), u16::try_from(y).unwrap_or(0));
+                    was.get(x, y) != is.get(x, y)
+                });
+                differ.count() > 0
+            })
+            .collect()
     };
-    assert!(alarmed(&wait(seated, WaitKind::User)));
-    assert!(alarmed(&wait(unseen, WaitKind::User)));
-    assert!(!alarmed(&wait(seated, WaitKind::Job)));
-    let mut asked = quiet.clone();
-    if let Some(slot) = asked.agents.get_mut(&seated) {
+    let only_it = vec![false, true, false];
+    assert_eq!(lit(waits(WaitKind::User)), only_it);
+    assert_eq!(lit(done(30)), only_it);
+    assert_eq!(lit(done(1)), vec![false; 3], "the user is still reading");
+}
+
+#[test]
+fn a_question_goes_before_the_longest_done() {
+    let scene = company(&[(0, "a", 3), (1, "b", 1)]);
+    let ids: Vec<AgentId> = scene.agents.keys().copied().collect();
+    let at = SystemTime::UNIX_EPOCH + Duration::from_secs(EPOCH_S);
+    let first = |signals: &[(AgentId, AgentSignals)]| first_in_line(&told(&scene, signals), at);
+    assert_eq!(first(&[(ids[0], waits(WaitKind::Job))]), None);
+    let sat = [(ids[0], done(5)), (ids[1], done(90))];
+    assert_eq!(first(&sat), Some(ids[1]));
+    let asked = [
+        sat[0].clone(),
+        sat[1].clone(),
+        (ids[2], waits(WaitKind::User)),
+    ];
+    assert_eq!(first(&asked), Some(ids[2]));
+    let mut slot_asks = told(&scene, &sat);
+    if let Some(slot) = slot_asks.agents.get_mut(&ids[3]) {
         slot.state = ActivityState::RequiresAction { reason: None };
     }
-    assert!(alarmed(&asked));
+    assert_eq!(first_in_line(&slot_asks, at), Some(ids[3]));
 }
 
 /// The sky painted a piece a frame ends as the one painted at once.

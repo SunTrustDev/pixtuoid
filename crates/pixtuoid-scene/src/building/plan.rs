@@ -36,8 +36,9 @@ const SPAN_MIN: i32 = 288;
 const SPAN_STEP: i32 = 48;
 /// A room's walls, both sides together.
 const ROOM_WALLS: i32 = 12;
-/// What the `!` over a room takes.
-pub(super) const ALARM_W: i32 = 14;
+/// How far a desk's part of the room starts before it, where its sitter's elbow
+/// is.
+const BAY_LEAD: i32 = 5;
 /// What `+N` takes at a room's end.
 pub(super) const MORE_W: i32 = 3 * GLYPH_W + 2;
 /// Past this many cells a name is cut while its floor is short of room.
@@ -120,7 +121,7 @@ impl Fit {
     fn width(self, need: &Need, shown: i32, step: i32, name: i32) -> i32 {
         let more = if shown < need.seats { MORE_W } else { 0 };
         let people = shown * step + more;
-        let name = need.name.min(name) * GLYPH_W + ALARM_W + GLYPH_W;
+        let name = need.name.min(name) * GLYPH_W + GLYPH_W;
         ROOM_WALLS
             + if self.name_over {
                 name.max(people)
@@ -320,6 +321,17 @@ impl Room {
         (self.seats.iter().enumerate()).filter_map(|(nth, seat)| Some(((*seat)?, self.desk_x(nth))))
     }
 
+    /// The part of it that is the desk's at `x`: from the ceiling, or its
+    /// name's band, to the floor.
+    pub(super) fn bay(&self, x: i32, fit: Fit) -> Rect {
+        let inside = self.at.inset(1);
+        let top = inside.y + if fit.name_over { BAND_H + 1 } else { 0 };
+        let left = (x - BAY_LEAD).max(inside.x);
+        let right = (x - BAY_LEAD + self.desks.1).min(inside.right());
+        Rect::new(left, top, right - left, inside.bottom() - top)
+    }
+
+    #[cfg(test)]
     pub(super) fn everyone(&self) -> impl Iterator<Item = AgentId> + '_ {
         self.seats.iter().flatten().chain(&self.more).copied()
     }
@@ -466,7 +478,7 @@ fn rooms(
             } else {
                 slack
             };
-            let name_cells = (name_w - ALARM_W - GLYPH_W).max(0) / GLYPH_W;
+            let name_cells = (name_w - GLYPH_W).max(0) / GLYPH_W;
             let name = Nameplate::bare(name_of(room.project.as_ref()));
             let desks_x = inside.x + ROOM_WALLS / 2 + if fit.name_over { slack / 2 } else { slack };
             Room {
@@ -484,7 +496,7 @@ fn rooms(
         .collect()
 }
 
-fn name_of(project: Option<&Arc<str>>) -> &str {
+pub(super) fn name_of(project: Option<&Arc<str>>) -> &str {
     project.map_or("Agents", |name| name)
 }
 

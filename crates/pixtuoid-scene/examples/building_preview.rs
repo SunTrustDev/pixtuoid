@@ -48,7 +48,20 @@ struct Company {
     signals: fn(&[AgentId], u64) -> Signals,
 }
 
-const COMPANIES: [Company; 5] = [
+const COMPANIES: [Company; 6] = [
+    Company {
+        name: "turns",
+        desks: 8,
+        floors: 3,
+        projects: &[
+            ("Jimboland", 3),
+            ("M2Core", 1),
+            ("pixtuoid", 1),
+            ("OStats", 3),
+            ("Etherea", 2),
+        ],
+        signals: turns,
+    },
     Company {
         name: "crowd",
         desks: 32,
@@ -242,6 +255,36 @@ fn release(id: u64, at_ms: u64) -> Win {
         kind: WinKind::Release,
         at_ms,
         title: "v1".to_owned(),
+    }
+}
+
+/// Whose turn it is: two sessions done, one an hour ago and one just now, a
+/// question, and one each lost and forgotten beside them.
+fn turns(ids: &[AgentId], ms: u64) -> Signals {
+    let done = |minutes: u64| AgentSignals {
+        done_ms: Some(ms - minutes * 60_000),
+        ..AgentSignals::default()
+    };
+    let lost = AgentSignals {
+        failing: Some(Failing {
+            times: 6,
+            since_ms: ms - 300_000,
+        }),
+        ..AgentSignals::default()
+    };
+    let asks = std::env::var_os("ASKS").is_some();
+    let mut agents = vec![
+        (ids[2], done(42)),
+        (ids[5], done(5)),
+        (ids[6], lost),
+        (ids[8], wait(WaitKind::Agent, ms - 900_000, true)),
+    ];
+    if asks {
+        agents.push((ids[3], wait(WaitKind::User, ms - 180_000, false)));
+    }
+    Signals {
+        agents: agents.into_iter().collect(),
+        ..usual(ids, ms)
     }
 }
 

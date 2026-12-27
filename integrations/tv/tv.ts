@@ -121,7 +121,9 @@ function pressDay(key: string): boolean {
 function pressBuilding(key: string): boolean {
   if (key === "ArrowUp" || key === "ArrowDown") office.steer_building(key === "ArrowUp");
   else if (key === "Enter") office.enter_building(Date.now());
-  else if (key === "ArrowRight") {
+  else if (key === "ArrowLeft") {
+    if (!office.go_to_first(Date.now())) hint = "Nobody waits for you";
+  } else if (key === "ArrowRight") {
     hint = "Gathering the last day\u2026";
     gathering ??= playDay();
   } else return false;
@@ -156,7 +158,7 @@ function press(key: string): boolean {
     else if (office.picked()) office.let_go();
     else {
       office.show_building(true);
-      hint = "\u25b2\u25bc: floor \u00b7 OK: go in \u00b7 \u25b6: replay the day \u00b7 Back: leave";
+      hint = "\u25b2\u25bc: floor \u00b7 OK: go in \u00b7 \u25c0: who waits for you \u00b7 \u25b6: replay the day \u00b7 Back: leave";
     }
     return true;
   }

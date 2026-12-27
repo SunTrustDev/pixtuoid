@@ -149,6 +149,7 @@ fn signals(cast: &[Actor], now: SystemTime, only: Option<&str>) -> Signals {
                 since_ms: ago(90),
             }),
             strain,
+            ..AgentSignals::default()
         };
     let all = Signals {
         agents: [

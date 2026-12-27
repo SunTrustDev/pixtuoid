@@ -162,6 +162,15 @@ impl Pick {
         found.is_some()
     }
 
+    /// Pick `agent`, wherever it sits, its card open: the floor it is on comes up
+    /// next.
+    pub(crate) fn open_on(&mut self, agent: AgentId) {
+        self.let_go();
+        self.on = true;
+        self.agent = Some(agent);
+        self.card = true;
+    }
+
     fn take(&mut self, agent: Option<(AgentId, (i32, i32))>) {
         if self.agent != agent.map(|(id, _)| id) {
             self.note = None;

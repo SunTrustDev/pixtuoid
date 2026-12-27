@@ -57,6 +57,9 @@ pub struct Signals {
 pub struct AgentSignals {
     /// What it waits for, while it does.
     pub wait: Option<Wait>,
+    /// For a session's first agent, since when all of it is done and only the
+    /// user's next word goes on with it; `None` once left for hours.
+    pub done_ms: Option<u64>,
     /// Its last calls failing one after the other.
     pub failing: Option<Failing>,
     /// How hard it works, 0 to 100: its calls and tokens of the last minutes.

@@ -266,6 +266,13 @@ async function openTerminal(id) {
   }
 }
 
+/** Open the terminal of whoever has waited for the user longest. */
+function openFirst() {
+  const id = office.first_in_line(Date.now());
+  if (id) openTerminal(id);
+  else say("Nobody waits for you");
+}
+
 function lost() {
   office.set_offline(true);
   paintIn(0);
@@ -342,6 +349,7 @@ function listen(kept) {
       f: fullScreen,
       b: showBuilding,
       r: playDay,
+      w: openFirst,
       Escape: office.day_shown() || office.building_shown() ? leave : undefined,
       Enter: office.building_shown() && !event.target.closest?.("button") ? enter : undefined,
     }[event.key];

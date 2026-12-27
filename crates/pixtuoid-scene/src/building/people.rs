@@ -3,12 +3,12 @@
 
 use std::collections::HashMap;
 
-use pixtuoid_core::signals::{AgentSignals, WaitKind};
-use pixtuoid_core::state::ActivityState;
+use pixtuoid_core::signals::AgentSignals;
 use pixtuoid_core::{AgentId, AgentSlot, SceneState};
 
 use super::ink::{LINE, Rect, boxed, dot, drawn, fill, greyed, outlined, stamp, trimmed};
 use super::plan::Stature;
+use super::turn::Turn;
 use crate::character::{SHIRT_KEY, SKIN_KEY, SpritePose, agent_overrides, work_glow_tint};
 use crate::pack::{OfficeArt, Piece};
 use crate::signals::art;
@@ -28,6 +28,8 @@ pub(super) enum Act {
     Sleeps,
     /// Its hand up for the user.
     Asks,
+    /// Done, and up for what the user says next.
+    Done,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,29 +37,41 @@ pub(super) struct Mood {
     pub(super) act: Act,
     /// Its calls fail one after the other.
     pub(super) failing: bool,
+    /// They fail for so long that it won't get out by itself.
+    pub(super) lost: bool,
 }
 
+/// The calls failed in a row that make one lost.
+const LOST_FROM: u32 = 4;
+
 impl Mood {
-    pub(super) fn of(agent: &AgentSlot, signals: Option<&AgentSignals>, theme: &Theme) -> Self {
+    pub(super) fn of(
+        agent: &AgentSlot,
+        signals: Option<&AgentSignals>,
+        theme: &Theme,
+        ms: u64,
+    ) -> Self {
         let wait = signals.and_then(|s| s.wait.as_ref());
-        let asks = matches!(agent.state, ActivityState::RequiresAction { .. })
-            || wait.is_some_and(|w| w.kind == WaitKind::User);
+        let turn = Turn::of(agent, signals, ms);
         let act = match (wait, work_glow_tint(agent, &theme.tool_glow)) {
-            _ if asks => Act::Asks,
+            _ if turn.is_some_and(|turn| turn.asks) => Act::Asks,
             (Some(wait), _) if wait.idle => Act::Forgotten,
             (Some(_), _) => Act::Waits,
             (None, Some(glow)) => Act::Works(glow),
+            (None, None) if turn.is_some() => Act::Done,
             (None, None) => Act::Sleeps,
         };
+        let failing = signals.and_then(|s| s.failing.as_ref());
         Self {
             act,
-            failing: signals.is_some_and(|s| s.failing.is_some()),
+            failing: failing.is_some(),
+            lost: failing.is_some_and(|f| f.times >= LOST_FROM),
         }
     }
 
     /// Whether somebody has to look at it, short of answering it.
     pub(super) fn stuck(self) -> bool {
-        self.act == Act::Forgotten || (self.failing && self.act != Act::Asks)
+        self.act == Act::Forgotten || (self.lost && !matches!(self.act, Act::Asks | Act::Done))
     }
 }
 
@@ -144,6 +158,8 @@ const SCREEN_DARK: Rgb = Rgb::from_u32(0x1c_2432);
 const SCREEN_WAIT: Rgb = Rgb::from_u32(0x2c_4668);
 const SCREEN_WAIT_DOT: Rgb = Rgb::from_u32(0x9c_c4ec);
 const SCREEN_FAIL: Rgb = Rgb::from_u32(0xd8_3a34);
+/// The screen of one who waits for the user.
+const SCREEN_CALL: Rgb = Rgb::from_u32(0xff_c23c);
 const SCREEN_CASE: Rgb = Rgb::from_u32(0x4a_5064);
 const COBWEB: Rgb = Rgb::from_u32(0xdc_dce4);
 const SNORE: Rgb = Rgb::from_u32(0xc4_c8dc);
@@ -293,7 +309,7 @@ impl People {
     ) {
         let b = sitter.stature.build();
         let (x, floor) = sitter.at;
-        let Mood { act, failing } = sitter.mood;
+        let Mood { act, failing, .. } = sitter.mood;
         let asleep = act == Act::Sleeps;
         let pose = if asleep { Pose::Asleep } else { Pose::Up };
         // Nobody's clock ticks with their neighbour's.
@@ -407,7 +423,8 @@ fn screen(
     let lit = match act {
         _ if failing => SCREEN_FAIL,
         Act::Works(glow) => glow,
-        Act::Waits | Act::Asks => SCREEN_WAIT,
+        Act::Asks | Act::Done => SCREEN_CALL,
+        Act::Waits => SCREEN_WAIT,
         Act::Forgotten | Act::Sleeps => SCREEN_DARK,
     };
     fill(buf, glass, lit);
@@ -436,7 +453,24 @@ fn screen(
                 fill(buf, at, SCREEN_WAIT_DOT);
             }
         }
-        Act::Forgotten | Act::Sleeps | Act::Asks => {}
+        Act::Done => {
+            // A tick: its work is done.
+            let (x, y) = (glass.x + glass.w / 2, glass.bottom() - 2);
+            let long = if glass.h > 5 { 4 } else { 3 };
+            for (dx, up) in [(-2, 1), (-1, 0)]
+                .into_iter()
+                .chain((0..long).map(|i| (i, i)))
+            {
+                fill(buf, Rect::new(x + dx - 1, y - up, 2, 1), LINE);
+            }
+        }
+        Act::Asks => {
+            let mark = Rect::new(glass.x + glass.w / 2 - 1, glass.y + 1, 2, glass.h - 4);
+            fill(buf, mark, LINE);
+            let dot = Rect::new(mark.x, glass.bottom() - 2, 2, 1);
+            fill(buf, dot, LINE);
+        }
+        Act::Forgotten | Act::Sleeps => {}
     }
 }
 

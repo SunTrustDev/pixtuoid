@@ -372,7 +372,7 @@ fn cut(text: &str, room: i32) -> String {
 }
 
 /// `ms` as hours and minutes, or minutes alone under an hour.
-fn spent(ms: u64) -> String {
+pub(crate) fn spent(ms: u64) -> String {
     let mins = ms / MINUTE_MS;
     match (mins / HOUR_MINS, mins % HOUR_MINS) {
         (0, mins) => format!("{mins}m"),
