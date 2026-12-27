@@ -263,7 +263,7 @@ fn paint_cell_glyph(
 }
 
 /// The rows of ink `rows` from `at`, each pixel `s` square.
-fn paint_ink(canvas: &mut impl Canvas, rows: &[u8], at: (i32, i32), s: i32, ink: Rgb) {
+pub(crate) fn paint_ink(canvas: &mut impl Canvas, rows: &[u8], at: (i32, i32), s: i32, ink: Rgb) {
     for (dy, &row) in (0i32..).zip(rows) {
         let mut bits = row;
         let mut dx = 0;

@@ -90,6 +90,7 @@ pub(crate) mod physics;
 pub(crate) mod pixel_painter;
 pub mod pose;
 pub mod render_scale;
+pub mod replay;
 pub mod sim;
 pub mod sky;
 pub(crate) mod skyline;

@@ -20,6 +20,7 @@ pub(crate) mod shade;
 pub(crate) mod text;
 #[doc(hidden)]
 pub use crate::display::cells::CellPx;
+pub(crate) use grid::paint_ink;
 pub use grid::{
     Canvas, GridInk, chrome_cell, draws, glyph_cell, large_cell, office_text_draws, paint_grid,
     paint_large_grid,
