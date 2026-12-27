@@ -4,15 +4,15 @@
 
 use std::time::{Duration, SystemTime};
 
-use super::toll::Summary;
-use super::{Mix, Replay};
-use crate::cutaway::{Canvas, GridInk, large_cell, paint_ink, paint_large_grid};
+use super::{Canvas, GridInk, large_cell, paint_ink, paint_large_grid};
 use crate::display::cells::CellGrid;
+use crate::display::face::large_glyph;
 use crate::display::text::cells;
 use crate::look::Dim;
 use crate::pack::OfficeArt;
+use crate::replay::toll::{Mix, Summary};
+use crate::replay::{Inks, Replay};
 use crate::sprite::{Rgb, RgbBuffer};
-use crate::theme::Theme;
 
 /// The line round everything laid over the office.
 const OUTLINE: Rgb = Rgb::from_u32(0x001a_1a2e);
@@ -64,51 +64,19 @@ const BEHIND_CARD: f32 = 0.45;
 const NOBODY: &str = "Nobody was in the office that day.";
 const TITLE: &str = "The day in numbers";
 
-pub(super) fn paint(
-    replay: &Replay,
-    buf: &mut RgbBuffer,
-    theme: &Theme,
-    pack: &OfficeArt,
-    now: SystemTime,
-) {
-    let mut sheet = Sheet {
-        size: (i32::from(buf.width()), i32::from(buf.height())),
-        inks: Inks::of(theme),
-        buf,
-        pack,
-    };
-    if replay.over() {
-        sheet.card(replay);
-    } else {
-        sheet.timeline(replay, now);
-    }
-}
-
-struct Inks {
-    plate: Rgb,
-    title: Rgb,
-    text: Rgb,
-    faint: Rgb,
-    work: Rgb,
-    user: Rgb,
-    nothing: Rgb,
-    nobody: Rgb,
-    release: Rgb,
-}
-
-impl Inks {
-    fn of(theme: &Theme) -> Self {
-        let ui = &theme.ui;
-        Self {
-            plate: ui.tooltip_bg,
-            title: ui.tooltip_title,
-            text: ui.tooltip_text,
-            faint: ui.tooltip_dim,
-            work: ui.label_running,
-            user: ui.label_requires_action,
-            nothing: ui.label_idle,
-            nobody: ui.tooltip_bg.ramp(1),
-            release: ui.neon_star,
+impl Replay {
+    /// Lay its timeline, or its closing card, over `buf` in `inks`.
+    pub(crate) fn lay(&self, buf: &mut RgbBuffer, inks: Inks, pack: &OfficeArt, now: SystemTime) {
+        let mut sheet = Sheet {
+            size: (i32::from(buf.width()), i32::from(buf.height())),
+            inks,
+            buf,
+            pack,
+        };
+        if self.over() {
+            sheet.card(self);
+        } else {
+            sheet.timeline(self, now);
         }
     }
 }
@@ -163,7 +131,7 @@ impl Sheet<'_> {
     fn write_big(&mut self, (mut x, y): (i32, i32), text: &str, ink: Rgb) {
         for c in text.chars() {
             let symbol = c.encode_utf8(&mut [0; 4]).to_owned();
-            if let Some(rows) = crate::cutaway::text::large_glyph(&symbol) {
+            if let Some(rows) = large_glyph(&symbol) {
                 paint_ink(self.buf, &rows, (x, y), BIG, ink);
             }
             x += width(&symbol, BIG);

@@ -15,13 +15,15 @@ use syn::visit::Visit;
 const SCANNED: [&str; 3] = ["../pixtuoid-core/src", "../pixtuoid-scene/src", "src"];
 
 /// What [`SCANNED`] leaves out.
-const NEVER_PAINTED: [&str; 3] = [
+const NEVER_PAINTED: [&str; 4] = [
     // The doctor's terminal report, whose `✗` the window lacks; what a painter
     // shows of the doctor lives beside that painter.
     "src/doctor.rs",
     "src/doctor",
     // The pack's palette keys, which name art colours and never show.
     "../pixtuoid-scene/src/pack/lookup.rs",
+    // The marks it looks for in a test run's output (`✗`, `✕`), never shown.
+    "../pixtuoid-core/src/signals/omp.rs",
 ];
 
 /// What world text (the badges, the board, the bubbles, the floor sign) is

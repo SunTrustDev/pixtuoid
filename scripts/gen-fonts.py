@@ -8,15 +8,15 @@ Usage: just gen-fonts
 
 Fusion Pixel 8px is the one open pixel font whose CJK fits a terminal cell's
 art (an 8x8 box); it has no Cyrillic or Greek, which draw as tofu bar the
-`Σ` `cutaway/text.rs` draws by hand. A glyph is
+`Σ` `display/face.rs` draws by hand. A glyph is
 baseline-aligned into the face's line box, which `cutaway/text.rs` and `grid.rs`
 paint, and one whose ink leaves the box or the cells `unicode-width` gives it
 is dropped, not cropped.
 
-The format, which `cutaway::text` reads: one byte, the rows per glyph; a u16
+The format, which `display::face` reads: one byte, the rows per glyph; a u16
 LE glyph count n; n u16 LE code points, ascending; then n glyphs, a byte a row
 from the top, the high bit the leftmost pixel. A symbol Fusion Pixel draws only
-full-width fails the width check and is drawn by hand in `cutaway/text.rs`.
+full-width fails the width check and is drawn by hand in `display/face.rs`.
 """
 
 import hashlib

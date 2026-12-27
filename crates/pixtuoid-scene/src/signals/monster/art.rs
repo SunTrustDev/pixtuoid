@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::cutaway::text::{LEFTMOST_PIXEL, glyph, large_glyph};
+use crate::display::face::{LEFTMOST_PIXEL, glyph, large_glyph};
 use crate::display::text::{ADVANCE, clusters};
 use crate::sprite::{Frame, Rgb};
 use crate::theme::Theme;

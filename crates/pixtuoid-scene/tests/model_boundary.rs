@@ -1,5 +1,5 @@
 //! The model names no rasterizer: outside `pixel_painter/`, `cutaway/` and the
-//! frame entry, no source file paths into either.
+//! frame entries, no source file paths into either.
 
 use std::path::{Path, PathBuf};
 
@@ -7,9 +7,11 @@ use syn::visit::Visit;
 
 const RASTERIZERS: [&str; 2] = ["pixel_painter", "cutaway"];
 
-/// The frame entry, `look::render`: it steps the model and runs a rasterizer
-/// on the result, so it names both by design.
-const ENTRY: &str = "look";
+/// The frame entries, which name a rasterizer by design: `look::render` steps
+/// the model and runs a rasterizer on the result, and `building` draws a whole
+/// frame of its own, not an office's, so no display list stands between it and
+/// the pixels.
+const ENTRIES: [&str; 2] = ["look", "building"];
 
 fn is_rasterizer(ident: &syn::Ident) -> bool {
     RASTERIZERS.iter().any(|r| ident == r)
@@ -124,10 +126,10 @@ fn the_model_names_no_rasterizer() {
         let rel = rel.join("/");
         // lib.rs declares the modules; a rasterizer may name itself.
         if rel == "lib.rs"
-            || rel == format!("{ENTRY}.rs")
+            || ENTRIES.iter().any(|entry| rel == format!("{entry}.rs"))
             || RASTERIZERS
                 .iter()
-                .chain([&ENTRY])
+                .chain(&ENTRIES)
                 .any(|r| rel.starts_with(&format!("{r}/")))
         {
             continue;

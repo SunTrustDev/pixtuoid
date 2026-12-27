@@ -7,6 +7,7 @@ pub mod cells;
 pub(crate) mod compose;
 mod crowd;
 pub(crate) mod effects;
+pub(crate) mod face;
 mod hover;
 mod icon;
 pub(crate) mod light;

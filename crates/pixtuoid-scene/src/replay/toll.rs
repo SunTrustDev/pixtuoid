@@ -12,15 +12,15 @@ const NAMED: usize = 3;
 
 /// Agents' time worked and lost, in ms. A wait for something is neither.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(super) struct Toll {
-    pub(super) work: u64,
-    pub(super) user: u64,
-    pub(super) nothing: u64,
+pub(crate) struct Toll {
+    pub(crate) work: u64,
+    pub(crate) user: u64,
+    pub(crate) nothing: u64,
 }
 
 impl Toll {
     /// What was lost waiting for the user or for nothing.
-    pub(super) fn lost(&self) -> u64 {
+    pub(crate) fn lost(&self) -> u64 {
         self.user + self.nothing
     }
 
@@ -42,21 +42,21 @@ impl Toll {
 
 /// Someone who lost time.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Loser {
-    pub(super) name: String,
-    pub(super) project: String,
-    pub(super) toll: Toll,
+pub(crate) struct Loser {
+    pub(crate) name: String,
+    pub(crate) project: String,
+    pub(crate) toll: Toll,
 }
 
 /// The day in numbers.
 #[derive(Debug, Default)]
-pub(super) struct Summary {
-    pub(super) agents: usize,
-    pub(super) shipped: usize,
-    pub(super) total: Toll,
-    pub(super) projects: BTreeMap<String, Toll>,
+pub(crate) struct Summary {
+    pub(crate) agents: usize,
+    pub(crate) shipped: usize,
+    pub(crate) total: Toll,
+    pub(crate) projects: BTreeMap<String, Toll>,
     /// Those who lost the most, the most first.
-    pub(super) losers: Vec<Loser>,
+    pub(crate) losers: Vec<Loser>,
 }
 
 impl Summary {
@@ -90,7 +90,7 @@ impl Summary {
     }
 
     /// The project that lost the most, if any lost some.
-    pub(super) fn slowest(&self) -> Option<(&str, u64)> {
+    pub(crate) fn slowest(&self) -> Option<(&str, u64)> {
         (self.projects.iter())
             .map(|(name, toll)| (name.as_str(), toll.lost()))
             .filter(|&(_, lost)| lost > 0)
@@ -100,12 +100,12 @@ impl Summary {
 
 /// A stretch of the replay over which as many do the same.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct Mix {
+pub(crate) struct Mix {
     /// Its end, in seconds into the replay; it starts where the last one ended.
-    pub(super) until: f64,
+    pub(crate) until: f64,
     /// How many have something under way, wait for the user and wait for
     /// nothing.
-    pub(super) agents: [u32; 3],
+    pub(crate) agents: [u32; 3],
 }
 
 /// Which of [`Mix::agents`] counts one `doing` so; `None` for one with nothing

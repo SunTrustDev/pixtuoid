@@ -1,14 +1,15 @@
 //! Screen text in pixels: a [`CellGrid`] painted cell by cell in the
-//! cutaway's own face (`text.rs`), for the painters a terminal draws no text
+//! office's own [faces](crate::display::face), for the painters a terminal draws no text
 //! for (the floating window). A symbol is an [`Icon`]: screen text writes its
 //! terminal glyph, which draws as the icon's art from the pack.
 
 use crate::pack::OfficeArt;
 use crate::sprite::{Frame, Rgb, RgbBuffer, Sprite};
 
-use super::text::{self, LEFTMOST_PIXEL};
+use super::text;
 use crate::display::Icon;
 use crate::display::cells::{CellGrid, CellPx};
+use crate::display::face::{LEFTMOST_PIXEL, glyph, large_glyph, ruled};
 use crate::display::text::{ADVANCE, LINE_H, clusters};
 
 /// The cell that draws a glyph pixel `scale` pixels square.
@@ -38,13 +39,13 @@ pub fn chrome_cell(fit: crate::render_scale::PixelFit) -> CellPx {
 
 /// Whether screen text draws `c`, rather than tofu.
 pub fn draws(c: char, pack: &OfficeArt) -> bool {
-    text::glyph(c).is_some() || icon(c.encode_utf8(&mut [0; 4]), pack).is_some()
+    glyph(c).is_some() || icon(c.encode_utf8(&mut [0; 4]), pack).is_some()
 }
 
 /// Whether the office's own text (badges, bubbles, signs) draws `c`: it
 /// names its icons, so only a glyph counts.
 pub fn office_text_draws(c: char) -> bool {
-    text::glyph(c).is_some()
+    glyph(c).is_some()
 }
 
 /// The art of the icon whose terminal glyph `symbol` is.
@@ -177,7 +178,7 @@ fn paint_cells(
     }
     for (c, (x, y)) in cells() {
         if face == Face::Large
-            && let Some(rows) = text::large_glyph(&c.symbol)
+            && let Some(rows) = large_glyph(&c.symbol)
         {
             paint_ink(canvas, &rows, (x, y), 1, c.fg.unwrap_or(ink.text));
             continue;
@@ -226,7 +227,7 @@ fn paint_cell_glyph(
     let (cw, ch) = (i32::from(cell.w), i32::from(cell.h));
     let mut chars = symbol.chars();
     if let (Some(c), None) = (chars.next(), chars.next())
-        && let Some(rows) = text::ruled(c)
+        && let Some(rows) = ruled(c)
     {
         let (w, h) = (u32::from(cell.w), u32::from(cell.h));
         for py in 0..cell.h {

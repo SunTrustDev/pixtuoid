@@ -24,9 +24,11 @@ use crate::signals::epoch_ms;
 use crate::sprite::RgbBuffer;
 use crate::theme::Theme;
 
-mod paint;
+mod inks;
 mod time_map;
-mod toll;
+pub(crate) mod toll;
+
+pub(crate) use inks::Inks;
 
 use time_map::TimeMap;
 use toll::{Mix, Summary};
@@ -97,27 +99,27 @@ struct Waiting {
 /// A [`Day`] played back.
 #[derive(Debug)]
 pub struct Replay {
-    day: Day,
+    pub(crate) day: Day,
     map: TimeMap,
     /// What happens, by how far into the replay.
     events: Vec<(Duration, Event)>,
     /// The first of `events` yet to happen.
     next: usize,
-    length: Duration,
-    elapsed: Duration,
+    pub(crate) length: Duration,
+    pub(crate) elapsed: Duration,
     /// The real time `elapsed` was read at.
     read_at: SystemTime,
-    paused: bool,
+    pub(crate) paused: bool,
     scene: SceneState,
     waits: BTreeMap<AgentId, Waiting>,
     /// Who is to walk out, and when on the real clock.
     leaving: Vec<(SystemTime, AgentId)>,
     /// Whether somebody came or went since the last seating.
     unsettled: bool,
-    summary: Summary,
-    mixes: Vec<Mix>,
+    pub(crate) summary: Summary,
+    pub(crate) mixes: Vec<Mix>,
     /// When the day's releases show.
-    releases: Vec<Duration>,
+    pub(crate) releases: Vec<Duration>,
 }
 
 impl Replay {
@@ -248,10 +250,10 @@ impl Replay {
 
     /// The timeline, or the closing card, over a finished frame.
     pub fn paint(&self, buf: &mut RgbBuffer, theme: &Theme, pack: &OfficeArt, now: SystemTime) {
-        paint::paint(self, buf, theme, pack, now);
+        self.lay(buf, Inks::of(theme), pack, now);
     }
 
-    fn nobody_came(&self) -> bool {
+    pub(crate) fn nobody_came(&self) -> bool {
         self.summary.agents == 0
     }
 

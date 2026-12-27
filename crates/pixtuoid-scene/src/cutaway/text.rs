@@ -1,100 +1,14 @@
-//! The cutaway's pixel font: text painted on the art grid, one glyph pixel per
-//! art pixel, never anti-aliased, in the cells [`display::text`](crate::display::text)
-//! lays it out by.
-//!
-//! Box-drawing lines and block elements are [`ruled`], and every character
-//! Fusion Pixel 8px draws as a terminal's cells comes from it
-//! (`scripts/gen-fonts.py`); a symbol is an icon, not a glyph
-//! ([`paint_icon`]). [`grid`](super::grid) paints screen text in it too.
+//! Text painted on the art grid, one glyph pixel per art pixel, never
+//! anti-aliased: the [`face`](crate::display::face)'s glyphs in the cells
+//! [`display::text`](crate::display::text) lays them out by, and a symbol as
+//! its icon ([`paint_icon`]). [`grid`](super::grid) paints screen text in them
+//! too.
 
 use crate::sprite::{Rgb, RgbBuffer};
 
+use crate::display::face::{LEFTMOST_PIXEL, Rows, glyph, large_icon, large_letter};
 use crate::display::pen::{ArtPx, ArtRect, Pen};
-use crate::display::text::{
-    ACCENT_ROWS, ADVANCE, CAP_H, GLYPH_W, LINE_H, cells, clusters, columns,
-};
-
-/// A glyph: each line row's ink, the high bit its leftmost pixel.
-pub(crate) type Rows = [u8; LINE_H as usize];
-pub(crate) const LEFTMOST_PIXEL: u8 = 1 << (u8::BITS - 1);
-
-/// Fusion Pixel 8px, written by `scripts/gen-fonts.py` (its format);
-/// license and sources in `fonts/`.
-#[cfg(feature = "pixel-font")]
-static FUSION: &[u8] = include_bytes!("../../fonts/fusion-pixel-8px.bin");
-#[cfg(not(feature = "pixel-font"))]
-static FUSION: &[u8] = &[];
-
-/// Terminus Bold 8x16, written by `scripts/gen-large-font.py`: double-size
-/// text, whose doubled three-pixel letters would blur `M` into `H`.
-#[cfg(feature = "pixel-font")]
-static TERMINUS: &[u8] = include_bytes!("../../fonts/terminus-bold-8x16.bin");
-#[cfg(not(feature = "pixel-font"))]
-static TERMINUS: &[u8] = &[];
-
-/// A line of text at [`LARGE_ZOOM`](crate::badge::LARGE_ZOOM), in art pixels.
-const LARGE_H: usize = (crate::badge::LARGE_ZOOM * LINE_H) as usize;
-
-/// A font's code points, ascending, and their glyphs, `H` rows each.
-type Face<const H: usize> = (&'static [[u8; 2]], &'static [[u8; H]]);
-
-/// `face` read; `None` when it was
-/// generated for lines of other than `H` rows.
-fn face<const H: usize>(face: &'static [u8]) -> Option<Face<H>> {
-    let (&[rows, n_lo, n_hi], rest) = face.split_first_chunk::<3>()?;
-    if usize::from(rows) != H {
-        return None;
-    }
-    let n = usize::from(u16::from_le_bytes([n_lo, n_hi]));
-    let (points, glyphs) = rest.split_at_checked(n * size_of::<u16>())?;
-    Some((points.as_chunks().0, glyphs.as_chunks().0))
-}
-
-/// `c`'s glyph in Fusion Pixel, if it draws one in the cells a terminal
-/// gives it.
-fn fusion(c: char) -> Option<Rows> {
-    drawn(FUSION, c)
-}
-
-/// `c`'s glyph in `font`, if it draws one.
-fn drawn<const H: usize>(font: &'static [u8], c: char) -> Option<[u8; H]> {
-    let (points, glyphs) = face(font)?;
-    let point = u16::try_from(u32::from(c)).ok()?;
-    let i = points
-        .binary_search_by_key(&point, |b| u16::from_le_bytes(*b))
-        .ok()?;
-    glyphs.get(i).copied()
-}
-
-/// `c`'s glyph, `None` when the face lacks it.
-pub(crate) fn glyph(c: char) -> Option<Rows> {
-    ruled(c).or_else(|| fusion(c)).or_else(|| by_hand(c))
-}
-
-/// `c`'s glyph where Fusion Pixel 8px has none that fits its cell: the narrow
-/// glyph it reads as where [`GLYPH_W`] columns can't tell them apart (`“`→`"`,
-/// `—`→`-`), else one drawn here.
-fn by_hand(c: char) -> Option<Rows> {
-    match c {
-        '\u{201c}' | '\u{201d}' | '\u{2033}' => return fusion('"'),
-        '\u{2010}' | '\u{2011}' | '\u{2014}' | '\u{2015}' => return fusion('-'),
-        '\u{2022}' => return fusion('\u{b7}'),
-        _ => {}
-    }
-    // A glyph's columns, leftmost the high bit, from the line's top row.
-    let art: [u8; LINE_H as usize] = match c {
-        // The font's `’` turned over.
-        '\u{2018}' => [0, 0b010, 0b100, 0b110, 0, 0, 0, 0],
-        // Three dots take five columns: two keep the glyph's gap.
-        '\u{2026}' => [0, 0, 0, 0, 0, 0, 0b101, 0],
-        '\u{3a3}' => [0, 0b111, 0b100, 0b010, 0b010, 0b100, 0b111, 0],
-        '\u{d8}' => [0, 0b011, 0b101, 0b101, 0b101, 0b101, 0b110, 0],
-        '\u{e6}' => [0, 0, 0, 0b011, 0b111, 0b110, 0b011, 0],
-        '\u{f8}' => [0, 0, 0, 0b011, 0b101, 0b101, 0b110, 0],
-        _ => return None,
-    };
-    Some(art.map(|ink| ink << (u8::BITS - u32::from(GLYPH_W))))
-}
+use crate::display::text::{ACCENT_ROWS, CAP_H, cells, clusters, columns};
 
 /// What `cluster`'s `n` cells show, each glyph with the cells it takes. When
 /// its characters' own cells add up to `n`, each draws in its own: a letter
@@ -126,125 +40,6 @@ fn tofu(n: u16) -> Rows {
     rows
 }
 
-/// The art row a box-drawing line runs along: the capitals' middle.
-const RULE_ROW: u16 = ACCENT_ROWS + CAP_H / 2;
-/// The art column a box-drawing line runs down: the glyph's middle.
-const RULE_COL: u16 = GLYPH_W / 2;
-
-/// `c`'s glyph when it is a box-drawing line or a block element: computed, not
-/// taken from a font, to fill the whole cell so neighbours join. The idea is
-/// WezTerm's for the same blocks
-/// (<https://wezterm.org/config/lua/config/custom_block_glyphs.html#custom_block_glyphs-true>:
-/// "its own idea of what the glyphs … should be"); the geometry is ours.
-pub(crate) fn ruled(c: char) -> Option<Rows> {
-    const FULL: std::ops::Range<u16> = 0..ADVANCE;
-    const TALL: std::ops::Range<u16> = 0..LINE_H;
-    // Unicode's partial blocks come in eighths of the cell
-    // (https://www.unicode.org/charts/PDF/U2580.pdf, U+2581-U+258F).
-    const EIGHTHS: u16 = 8;
-    let (half_w, half_h) = (ADVANCE / 2, LINE_H / 2);
-    let mut rows = Rows::default();
-    let mut ink =
-        |xs: std::ops::Range<u16>, ys: std::ops::Range<u16>, on: &dyn Fn(u16, u16) -> bool| {
-            for y in ys {
-                for x in xs.clone() {
-                    if on(x, y)
-                        && let Some(row) = rows.get_mut(usize::from(y))
-                    {
-                        *row |= LEFTMOST_PIXEL >> x;
-                    }
-                }
-            }
-        };
-    let solid = &|_, _| true;
-    let code = u32::from(c);
-    match c {
-        // Light lines and rounded corners, as the arms they reach: left,
-        // right, up, down.
-        '\u{2500}'..='\u{257f}' => {
-            let [left, right, up, down] = match c {
-                '\u{2500}' => [true, true, false, false],
-                '\u{2502}' => [false, false, true, true],
-                '\u{250c}' | '\u{256d}' => [false, true, false, true],
-                '\u{2510}' | '\u{256e}' => [true, false, false, true],
-                '\u{2514}' | '\u{2570}' => [false, true, true, false],
-                '\u{2518}' | '\u{256f}' => [true, false, true, false],
-                '\u{251c}' => [false, true, true, true],
-                '\u{2524}' => [true, false, true, true],
-                '\u{252c}' => [true, true, false, true],
-                '\u{2534}' => [true, true, true, false],
-                '\u{253c}' => [true, true, true, true],
-                '\u{2574}' => [true, false, false, false],
-                '\u{2575}' => [false, false, true, false],
-                '\u{2576}' => [false, true, false, false],
-                '\u{2577}' => [false, false, false, true],
-                _ => return None,
-            };
-            let row = RULE_ROW..RULE_ROW + 1;
-            let col = RULE_COL..RULE_COL + 1;
-            if left {
-                ink(0..RULE_COL + 1, row.clone(), solid);
-            }
-            if right {
-                ink(RULE_COL..ADVANCE, row, solid);
-            }
-            if up {
-                ink(col.clone(), 0..RULE_ROW + 1, solid);
-            }
-            if down {
-                ink(col, RULE_ROW..LINE_H, solid);
-            }
-        }
-        '\u{2580}' => ink(FULL, 0..half_h, solid),
-        // Lower one to eight eighths.
-        '\u{2581}'..='\u{2588}' => {
-            let eighths = u16::try_from(code - u32::from('\u{2580}')).ok()?;
-            ink(FULL, LINE_H - eighths * LINE_H / EIGHTHS..LINE_H, solid);
-        }
-        // Left seven eighths down to one, at least a pixel.
-        '\u{2589}'..='\u{258f}' => {
-            let eighths = EIGHTHS - u16::try_from(code - u32::from('\u{2588}')).ok()?;
-            ink(0..(eighths * ADVANCE / EIGHTHS).max(1), TALL, solid);
-        }
-        '\u{2590}' => ink(half_w..ADVANCE, TALL, solid),
-        '\u{2591}' => ink(FULL, TALL, &|x, y| x % 2 == 0 && y % 2 == 0),
-        '\u{2592}' => ink(FULL, TALL, &|x, y| (x + y) % 2 == 0),
-        '\u{2593}' => ink(FULL, TALL, &|x, y| x % 2 == 0 || y % 2 == 0),
-        '\u{2594}' => ink(FULL, 0..1, solid),
-        '\u{2595}' => ink(ADVANCE - 1..ADVANCE, TALL, solid),
-        // Quadrants, as which of upper-left, upper-right, lower-left and
-        // lower-right they fill.
-        '\u{2596}'..='\u{259f}' => {
-            let [ul, ur, ll, lr] = match c {
-                '\u{2596}' => [false, false, true, false],
-                '\u{2597}' => [false, false, false, true],
-                '\u{2598}' => [true, false, false, false],
-                '\u{2599}' => [true, false, true, true],
-                '\u{259a}' => [true, false, false, true],
-                '\u{259b}' => [true, true, true, false],
-                '\u{259c}' => [true, true, false, true],
-                '\u{259d}' => [false, true, false, false],
-                '\u{259e}' => [false, true, true, false],
-                _ => [false, true, true, true],
-            };
-            let (left, right) = (0..half_w, half_w..ADVANCE);
-            let (top, bottom) = (0..half_h, half_h..LINE_H);
-            for (on, xs, ys) in [
-                (ul, left.clone(), top.clone()),
-                (ur, right.clone(), top),
-                (ll, left, bottom.clone()),
-                (lr, right, bottom),
-            ] {
-                if on {
-                    ink(xs, ys, solid);
-                }
-            }
-        }
-        _ => return None,
-    }
-    Some(rows)
-}
-
 /// Paint `text` in `ink` from its top-left `(x, y)`, clipped to the buffer.
 pub(crate) fn paint(
     pen: Pen,
@@ -259,7 +54,7 @@ pub(crate) fn paint(
         let lone = chars.next().filter(|_| chars.next().is_none());
         let large = lone
             .filter(|_| zoom == crate::badge::LARGE_ZOOM)
-            .and_then(|c| drawn::<LARGE_H>(TERMINUS, c));
+            .and_then(large_letter);
         glyphs(cluster, n).map(move |(rows, n)| (large, rows, n))
     });
     for (large, rows, n) in drawn {
@@ -291,54 +86,6 @@ fn paint_rows(
             pen.fill(buf, at, ink);
         }
     }
-}
-
-/// The large face's glyph for a cell showing `symbol`: an icon's own, or a
-/// lone character's.
-pub(crate) fn large_glyph(symbol: &str) -> Option<[u8; LARGE_H]> {
-    let icon = <crate::display::Icon as strum::VariantArray>::VARIANTS
-        .iter()
-        .find(|i| i.terminal() == symbol);
-    icon.and_then(|&i| large_icon(i)).or_else(|| {
-        let mut chars = symbol.chars();
-        let lone = chars.next().filter(|_| chars.next().is_none())?;
-        drawn(TERMINUS, lone)
-    })
-}
-
-/// The large face's own `icon`, for those a large look writes: the pack's
-/// four-pixel art, doubled, loses its shape.
-fn large_icon(icon: crate::display::Icon) -> Option<[u8; LARGE_H]> {
-    use crate::display::Icon as I;
-    let shape = match icon {
-        I::Alert | I::Running | I::RequiresAction => '\u{25cf}',
-        I::Idle => '\u{25cb}',
-        I::Up | I::NoUp => '\u{25b2}',
-        I::Down | I::NoDown => '\u{25bc}',
-        // Terminus has no star.
-        I::Star => {
-            return Some([
-                0,
-                0,
-                0,
-                0b0001_1000,
-                0b0001_1000,
-                0b0011_1100,
-                0b1111_1111,
-                0b0111_1110,
-                0b0011_1100,
-                0b0111_1110,
-                0b0110_0110,
-                0b0100_0010,
-                0,
-                0,
-                0,
-                0,
-            ]);
-        }
-        _ => return None,
-    };
-    drawn(TERMINUS, shape)
 }
 
 /// `icon`'s art from `pack` in the cell whose top-left is `(x, y)`, its
@@ -377,101 +124,9 @@ pub(crate) fn paint_icon(
 mod tests {
     use super::*;
 
+    use crate::display::face::{RULE_COL, RULE_ROW, ruled};
     use crate::display::pen::test_density;
-    use crate::display::text::{advance, width};
-
-    /// Every character the wall board and the floor indicator write as text:
-    /// each mood over two flap cycles, each gateway state, many floors.
-    #[cfg(feature = "pixel-font")]
-    fn signs() -> std::collections::BTreeSet<char> {
-        use crate::anim::Motion;
-        use crate::neon_sign::build_board;
-        use crate::tally::StateCounts;
-        use pixtuoid_core::state::DaemonState;
-        let written = |content: &crate::display::Content| match content {
-            crate::display::Content::Text(text) => text.clone(),
-            crate::display::Content::Icon(_) => String::new(),
-        };
-        let mut text: String = crate::layout::floor_indicator(crate::floor::FloorPlace::at(11, 12))
-            .iter()
-            .map(written)
-            .collect();
-        let moods = [
-            StateCounts::default(),
-            StateCounts {
-                idle: 2,
-                total: 2,
-                ..StateCounts::default()
-            },
-            StateCounts {
-                running: 1,
-                total: 1,
-                ..StateCounts::default()
-            },
-            StateCounts {
-                running: 3,
-                total: 3,
-                ..StateCounts::default()
-            },
-            StateCounts {
-                requires_action: 1,
-                total: 1,
-                ..StateCounts::default()
-            },
-            StateCounts {
-                requires_action: 2,
-                running: 3,
-                idle: 4,
-                total: 9,
-                ..StateCounts::default()
-            },
-        ];
-        let gateways = [
-            None,
-            Some(DaemonState::Idle),
-            Some(DaemonState::Running),
-            Some(DaemonState::Degraded),
-            Some(DaemonState::Down),
-        ];
-        for (counts, gateway) in moods.into_iter().zip(gateways.into_iter().cycle()) {
-            for ms in (0..32_000).step_by(20) {
-                let now = std::time::UNIX_EPOCH + std::time::Duration::from_millis(ms);
-                let board = build_board(
-                    counts,
-                    3_700,
-                    Some((2, 3)),
-                    None,
-                    gateway,
-                    Motion::Full,
-                    now,
-                );
-                for seg in std::iter::once(&board.brand)
-                    .chain(&board.star)
-                    .chain(&board.mood)
-                    .chain(&board.context)
-                {
-                    text.push_str(&written(&seg.content));
-                }
-            }
-        }
-        let day = jiff::civil::Date::MIN;
-        for (tokens, tool_calls) in [(1_234_567, 0), (9_500, 0), (0, 80)] {
-            let today = pixtuoid_core::state::Today::new(day, tokens, tool_calls);
-            text.extend(crate::tally::today_headline(today));
-        }
-        text.chars().collect()
-    }
-
-    /// The font draws everything the signs write: no sign shows a tofu box.
-    #[cfg(feature = "pixel-font")]
-    #[test]
-    fn the_font_draws_every_character_the_signs_write() {
-        let missing: Vec<char> = signs()
-            .into_iter()
-            .filter(|&c| glyph(c).is_none())
-            .collect();
-        assert!(missing.is_empty(), "no glyph for {missing:?}");
-    }
+    use crate::display::text::{ADVANCE, LINE_H, advance, width};
 
     /// Lines join their neighbours: a rule runs through every column of its
     /// cell, a stem down every row, so a frame drawn of them is unbroken.
@@ -517,42 +172,6 @@ mod tests {
             columns(2),
             "a rule ends at its cell's edge"
         );
-    }
-
-    /// The first and last rows `c`'s glyph inks.
-    #[cfg(feature = "pixel-font")]
-    fn ink_rows(c: char) -> (Option<usize>, Option<usize>) {
-        let inked: Vec<usize> = (0..)
-            .zip(glyph(c).expect("drawn"))
-            .filter(|&(_, ink)| ink != 0)
-            .map(|(row, _)| row)
-            .collect();
-        (inked.first().copied(), inked.last().copied())
-    }
-
-    /// [`ACCENT_ROWS`] and [`CAP_H`] are Fusion Pixel's own: its capitals
-    /// span the rows they name.
-    #[cfg(feature = "pixel-font")]
-    #[test]
-    fn the_capitals_span_the_rows_the_metrics_name() {
-        let top = usize::from(ACCENT_ROWS);
-        let capitals = (Some(top), Some(top + usize::from(CAP_H) - 1));
-        for c in "EHIT".chars() {
-            assert_eq!(ink_rows(c), capitals, "{c:?}");
-        }
-    }
-
-    /// A glyph drawn by hand stands on Fusion Pixel's own rows: a capital
-    /// spans its `E`'s, a lowercase letter its `o`'s.
-    #[cfg(feature = "pixel-font")]
-    #[test]
-    fn hand_drawn_glyphs_stand_on_the_fonts_rows() {
-        for c in ['\u{3a3}', '\u{d8}'] {
-            assert_eq!(ink_rows(c), ink_rows('E'), "{c:?}");
-        }
-        for c in ['\u{e6}', '\u{f8}'] {
-            assert_eq!(ink_rows(c), ink_rows('o'), "{c:?}");
-        }
     }
 
     /// Block elements fill their share of the whole cell: a full block every
@@ -703,89 +322,5 @@ mod tests {
                 .collect();
             assert_eq!(ink(&text), want, "{c:?}");
         }
-    }
-
-    /// Without `pixel-font` a character only Fusion Pixel draws is the
-    /// box.
-    #[test]
-    fn fusion_pixel_ships_with_pixel_font() {
-        assert_eq!(fusion('e').is_some(), cfg!(feature = "pixel-font"));
-    }
-
-    /// Fusion Pixel's CJK reaches the descender row its Latin does.
-    #[cfg(feature = "pixel-font")]
-    #[test]
-    fn cjk_reaches_the_descender_row() {
-        let bottom = |c| glyph(c).and_then(|g| g.iter().rposition(|&row| row != 0));
-        assert_eq!(
-            bottom('\u{65e5}'),
-            bottom('g'),
-            "CJK reaches the descender row"
-        );
-    }
-
-    /// Fusion Pixel's glyphs are well formed, and every one fits the cells its
-    /// character takes.
-    #[cfg(feature = "pixel-font")]
-    #[test]
-    fn every_fusion_glyph_fits_its_characters_cells() {
-        let (points, glyphs) =
-            face::<{ LINE_H as usize }>(FUSION).expect("the header matches LINE_H");
-        assert_eq!(points.len(), glyphs.len());
-        let points: Vec<u16> = points.iter().map(|&b| u16::from_le_bytes(b)).collect();
-        assert!(
-            points.is_sorted_by(|a, b| a < b),
-            "binary search needs them ascending"
-        );
-        let misfits: Vec<(char, u16)> = points
-            .iter()
-            .zip(glyphs)
-            .filter_map(|(&point, rows)| {
-                let c = char::from_u32(u32::from(point))?;
-                let n = cells(c.encode_utf8(&mut [0; 4]));
-                (!fits(rows, n)).then_some((c, n))
-            })
-            .collect();
-        assert_eq!(misfits, []);
-    }
-
-    /// Whether `rows` fit `n` cells: ink no further right than their advance.
-    /// The gap column may take ink, as Fusion Pixel's widest glyphs (`–`,
-    /// `ȵ`) do: a legible glyph touching its neighbour beats a tofu box.
-    fn fits(rows: &Rows, n: u16) -> bool {
-        let ink = rows
-            .iter()
-            .map(|row| u8::BITS - row.trailing_zeros())
-            .max()
-            .unwrap_or(0);
-        n > 0 && ink <= u32::from(columns(n).0)
-    }
-
-    /// [`fits`] refuses ink past one cell's advance and takes a glyph that
-    /// fills it, at one cell and at two (where a row can hold no more).
-    #[test]
-    fn a_glyph_past_its_advance_does_not_fit() {
-        let wide = |bits| {
-            let mut rows = Rows::default();
-            rows[usize::from(ACCENT_ROWS)] = bits;
-            rows
-        };
-        assert!(!fits(&wide(0b1111_1000), 1));
-        assert!(!fits(&wide(u8::MAX), 1));
-        assert!(fits(&wide(0b1111_0000), 1));
-        assert!(fits(&wide(u8::MAX), 2));
-        assert!(!fits(&wide(0b1000_0000), 0));
-    }
-
-    /// Every letter a badge writes in Latin has its own large glyph, so none
-    /// falls back to a doubled small one.
-    #[cfg(feature = "pixel-font")]
-    #[test]
-    fn the_large_face_draws_ascii_and_accents() {
-        let missing: String = ('!'..='~')
-            .chain("àèéìòùçñöü".chars())
-            .filter(|&c| super::drawn::<LARGE_H>(TERMINUS, c).is_none())
-            .collect();
-        assert_eq!(missing, "");
     }
 }
