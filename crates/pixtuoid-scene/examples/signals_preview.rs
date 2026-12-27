@@ -1,7 +1,8 @@
 //! Draws a made-up office with every signal in it, as a TV shows one:
 //! `cargo run -p pixtuoid-scene --example signals_preview -- <out dir> [frames] [step ms] [warm-up s] [only]`
 //! writes `<out dir>/<n>.ppm`, each `step ms` after the last. `only` keeps one
-//! family: `marks`, `talks`, `runs`, `wins`, `projects`.
+//! family: `marks`, `talks`, `runs`, `wins`, `projects`; `meeting` keeps a lead's
+//! word to three helpers.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -226,6 +227,17 @@ fn signals(cast: &[Actor], now: SystemTime, only: Option<&str>) -> Signals {
     match only {
         "marks" => kept.agents = all.agents,
         "talks" => kept.talks = all.talks,
+        "meeting" => {
+            kept.talks = (1..=3)
+                .map(|nth| Talk {
+                    id: nth as u64,
+                    from: id(0),
+                    to: id(nth),
+                    at_ms: ms + nth as u64 * 200,
+                    text: "Freeze main: everybody rebases on it tonight.".to_owned(),
+                })
+                .collect();
+        }
         "runs" => kept.runs = all.runs,
         "wins" => kept.wins = all.wins,
         "projects" => kept.projects = all.projects,

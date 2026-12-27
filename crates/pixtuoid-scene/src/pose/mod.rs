@@ -13,6 +13,7 @@ use pixtuoid_core::AgentId;
 use pixtuoid_core::state::{ActivityState, AgentSlot};
 
 use crate::physics::{Segment, WalkIntent, WalkProfile, walk_arrived, walk_progress};
+use crate::walk::errand::{Departure, ErrandPhase, Way};
 use crate::walk::{
     LegPlan, Lifted, Planner, Settle, WalkLeg, WalkState, WanderKind, WanderPhase, advance_wander,
     snapshot_leg_profile,
@@ -31,7 +32,9 @@ pub use pure::{
 };
 // These stay crate-internal: a `pub use` would try to widen their `pub(crate)`
 // visibility.
-pub(crate) use pure::{SpotClaims, resolve_wander_target, typing_frame, walk_frame};
+pub(crate) use pure::{
+    SpotClaims, resolve_wander_target, typing_frame, walk_frame, waypoint_target,
+};
 
 use crate::layout::{HomeDesk, Point, SceneLayout, desk_walk_anchor_facing};
 use crate::pathfind::Router;
@@ -265,6 +268,7 @@ fn routed_pose(
         let walk = rctx.walks.entry(slot.agent_id).or_default();
 
         if walk.exit.is_none() {
+            walk.errand = None;
             // From wherever the agent actually is — otherwise one mid-coffee-run at
             // session end teleports to the desk before walking to the door.
             let desk_anchor = desk_walk_anchor_facing(desk.at, desk.facing, layout.inner);
@@ -409,6 +413,12 @@ fn routed_pose(
                 settle,
             ));
         }
+    }
+
+    // Whatever its state: a working agent leaves its chair for one, and its work
+    // goes on.
+    if let Some(pose) = errand_pose(slot, now, layout, desk, rctx) {
+        return Some(pose);
     }
 
     let raw = match slot.state {
@@ -559,9 +569,69 @@ fn routed_pose(
     }
 }
 
+/// `slot`'s pose on an errand, `desk` its desk; `None` once home, or with none.
+/// Each phase starts where the last one ended, so a floor shown again after a
+/// while finds it where the clock puts it.
+fn errand_pose(
+    slot: &AgentSlot,
+    now: SystemTime,
+    layout: &SceneLayout,
+    desk: HomeDesk,
+    rctx: &mut RouteCtx<'_>,
+) -> Option<(Pose, Option<Point>)> {
+    let home = desk_leg_endpoint(desk, layout);
+    loop {
+        let walk = rctx.walks.get_mut(&slot.agent_id)?;
+        let errand = walk.errand.as_mut()?;
+        let target = errand.target;
+        let seat = target.kind.seat();
+        let (leg, to) = match errand.phase.clone() {
+            ErrandPhase::Going(leg) => (leg, (target.dest, seat)),
+            ErrandPhase::There { since } => {
+                let leaves_at = errand.leaves_at(since);
+                if now < leaves_at {
+                    rctx.next_change.at(leaves_at);
+                    let at = seat.unwrap_or(target.dest);
+                    return Some((target.kind.at_pose(target.dest), Some(at)));
+                }
+                let departure = Departure {
+                    from: (target.dest, seat),
+                    intent: WalkIntent::WanderBack,
+                    at: leaves_at,
+                };
+                let mut way = Way {
+                    mask: &layout.walkable,
+                    planner: &mut rctx.planner,
+                };
+                errand.turn_home(slot.agent_id, departure, home, &mut way);
+                continue;
+            }
+            ErrandPhase::Back(leg) => (leg, home),
+        };
+        if let Some(progress) = leg.progress(now) {
+            let leg_pose = LegPose {
+                from: leg.walk.from,
+                to: to.0,
+                progress,
+                carrying_coffee: false,
+            };
+            let settle = Settle::from_pair(leg.rise, to.1);
+            return Some(route_walking_pose(slot, layout, rctx, leg_pose, settle));
+        }
+        if errand.is_out() {
+            errand.phase = ErrandPhase::There {
+                since: leg.ends_at(),
+            };
+        } else {
+            walk.errand = None;
+            walk.errand_home_at = Some(leg.ends_at());
+            walk.leave_wander(now);
+        }
+    }
+}
+
 /// `slot`'s pose while a pointer holds it, or on its walk home from where it
-/// was set down, `desk` its desk; `None` once home, or never lifted. Home, its
-/// wander restarts seated from `now`, so the timeline it missed cannot teleport it.
+/// was set down, `desk` its desk; `None` once home, or never lifted.
 fn lifted_pose(
     slot: &AgentSlot,
     now: SystemTime,
@@ -603,11 +673,7 @@ fn lifted_pose(
         walk.lifted = None;
         // Its way in now, so the one it was lifted off never resumes.
         walk.entry = Some(leg);
-        walk.snap_back = None;
-        walk.wander.phase = WanderPhase::Seated;
-        walk.wander.phase_started_at = now;
-        walk.wander.last_advanced_at = now;
-        walk.wander.target.kind = WanderKind::Aimless;
+        walk.leave_wander(now);
         return None;
     }
     let leg_pose = LegPose {

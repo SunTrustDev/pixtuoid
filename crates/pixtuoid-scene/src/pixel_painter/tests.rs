@@ -1701,6 +1701,7 @@ fn empty_frame(layout: &SceneLayout) -> SimFrame {
         neon: crate::floor::NeonLevels::VACANT,
         neon_stutter: false,
         chitchat_bubbles: Vec::new(),
+        gathered: Vec::new(),
         new_coffee_carriers: Vec::new(),
         occupied_waypoints: Default::default(),
         pet: None,
@@ -3456,7 +3457,7 @@ fn a_bubble_hangs_over_its_speakers_badge_in_both_looks() {
     let mut frame = frames.last().expect("a seated frame").clone();
     let speaker = frame.agents[0].agent_id;
     frame.chitchat_bubbles = vec![crate::chitchat::ChitchatBubble {
-        text: "LGTM!",
+        text: crate::chitchat::Words::Quip("LGTM!"),
         speaker,
     }];
     let mut scene = SceneState::uniform(16);
@@ -3544,7 +3545,7 @@ fn a_bubble_clears_its_speakers_badge_at_every_chitchat_spot() {
         );
         frame.chitchat_bubbles = (frame.agents.iter())
             .map(|a| crate::chitchat::ChitchatBubble {
-                text: "LGTM!",
+                text: crate::chitchat::Words::Quip("LGTM!"),
                 speaker: a.agent_id,
             })
             .collect();

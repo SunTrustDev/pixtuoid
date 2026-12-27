@@ -336,12 +336,12 @@ fn no_text_is_set_under_an_inset() {
                         );
                         badged += 1;
                     }
-                    let bubbles = text.badges.iter().map(|badge| {
+                    let bubbles = text.badges.iter().flat_map(|badge| {
                         let bubble = crate::chitchat::ChitchatBubble {
-                            text: "a quip as long as any",
+                            text: crate::chitchat::Words::Quip("a quip as long as any"),
                             speaker: badge.agent,
                         };
-                        TextRun::bubble(&bubble, badge, theme())
+                        TextRun::bubble(&bubble, badge, theme()).collect::<Vec<_>>()
                     });
                     let runs: Vec<TextRun> = text
                         .badges
