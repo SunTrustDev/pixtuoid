@@ -323,4 +323,18 @@ mod tests {
             assert_eq!(ink(&text), want, "{c:?}");
         }
     }
+
+    /// A repaint keeps to a line's rectangle, so ink past it would be left out.
+    #[test]
+    fn a_large_line_keeps_its_last_letter_inside_its_rectangle() {
+        let (paper, ink) = (Rgb::from_u32(0), Rgb::from_u32(0xff_ffff));
+        let zoom = crate::badge::LARGE_ZOOM;
+        for text in ["ago", "progetto", "Finish", "m", "W"] {
+            let mut buf = RgbBuffer::filled(200, 20, paper);
+            paint(Pen::UNIT, &mut buf, (ArtPx(0), ArtPx(0)), (text, zoom), ink);
+            let last = (0..200u16).rfind(|&x| (0..20).any(|y| buf.get(x, y) == ink));
+            let wide = crate::display::compose::inked(text, zoom);
+            assert!(last.is_some_and(|x| x < wide), "{text}: {last:?} of {wide}");
+        }
+    }
 }

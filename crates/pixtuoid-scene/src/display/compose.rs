@@ -197,12 +197,19 @@ pub(crate) fn run_rect(run: &TextRun, pen: Pen) -> ArtRect {
             ArtRect {
                 x: ArtPx(x),
                 y: ArtPx(pen.art(run.at.y).0 + cell.saturating_sub(LINE_H * run.zoom) / 2),
-                w: ArtPx((width(&text).0 * run.zoom).max(1)),
+                w: ArtPx(inked(&text, run.zoom).max(1)),
                 h: ArtPx(LINE_H * run.zoom),
             }
         }
     };
     kept_art(rect, run.within, pen).0
+}
+
+/// The art columns `text` takes at `zoom`, to its last with ink: a large letter is
+/// one of its own, not one blown up, so it too leaves a single column's gap.
+pub(crate) fn inked(text: &str, zoom: u16) -> u16 {
+    let gap = advance(text).0 - width(text).0;
+    (advance(text).0 * zoom).saturating_sub(gap)
 }
 
 /// Where `run`'s line starts in `rect`, its [`run_rect`]: inside its ring and
