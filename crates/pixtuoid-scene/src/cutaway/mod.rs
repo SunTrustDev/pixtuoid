@@ -24,4 +24,5 @@ pub use grid::{
     Canvas, GridInk, chrome_cell, draws, glyph_cell, large_cell, office_text_draws, paint_grid,
     paint_large_grid,
 };
+pub(crate) use grid::paint_ink;
 pub(crate) mod wall;
