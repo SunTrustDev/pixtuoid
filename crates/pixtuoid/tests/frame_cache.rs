@@ -10,6 +10,7 @@ use pixtuoid_scene::sprite::{Frame, Rgb};
 
 fn key(id: AgentId, anim_name: Piece, frame_idx: usize, flip_x: bool) -> FrameKey {
     FrameKey {
+        arm_up: false,
         agent_id: id,
         anim_name,
         frame_idx,

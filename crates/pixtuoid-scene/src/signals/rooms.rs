@@ -418,7 +418,7 @@ fn drop_age(grown: Option<u64>, now: u64) -> Option<u64> {
 /// How far up a thing `age` into its drop hangs, in art pixels.
 fn drop_height(age: u64) -> i32 {
     let t = age as f32 / DROP_MS as f32;
-    let swing = (std::f32::consts::PI * DROP_BOUNCES * t).cos().abs();
+    let swing = libm::cosf(std::f32::consts::PI * DROP_BOUNCES * t).abs();
     (DROP_PX * (1.0 - t) * (1.0 - t) * swing).round() as i32
 }
 

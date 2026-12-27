@@ -282,7 +282,7 @@ fn open_floor(
     }
     let (pane_w, gap) = PANE;
     let count = (at.w - gap) / (pane_w + gap);
-    let left = at.x + (at.w - count * (pane_w + gap) + gap) / 2;
+    let left = at.x + i32::midpoint(at.w - count * (pane_w + gap), gap);
     let pane_h = at.h * 3 / 5;
     for nth in 0..count {
         let pane = Rect::new(left + nth * (pane_w + gap), at.y + at.h / 6, pane_w, pane_h);

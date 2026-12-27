@@ -157,10 +157,10 @@ impl LiveOffice {
         }
         let scale = self.fit.scale();
         let px = (scale.to_buffer(units.0), scale.to_buffer(units.1));
-        let scene = match &mut self.replay {
-            Some(replay) => replay.advance(now),
-            None => self.remote.scene(),
-        };
+        if let Some(replay) = &mut self.replay {
+            replay.advance(now);
+        }
+        let scene = (self.replay.as_ref()).map_or_else(|| self.remote.scene(), Replay::scene);
         if self.whole {
             let mut picture = self.building.draw(scene, self.theme, now, px).clone();
             if let Some(replay) = &self.replay {

@@ -902,7 +902,7 @@ pub(super) mod tests {
         pub(in crate::signals) fn new(people: usize) -> Self {
             let layout = lively_office();
             let mut frame = empty_frame(&layout);
-            for n in 0..people {
+            for (n, &home) in layout.home_desks.iter().enumerate().take(people) {
                 let mut slot = crate::character::test_support::make_slot(
                     AgentId::from_transcript_path(&format!("/{n}.jsonl")),
                     ActivityState::Idle,
@@ -910,7 +910,6 @@ pub(super) mod tests {
                 let index = FloorLocalDeskIndex(n);
                 slot.desk = Some(pixtuoid_core::state::FloorDesk { floor: 0, index });
                 frame.agents.push(slot);
-                let home = layout.home_desks[n];
                 frame.characters.push(CharacterPlacement {
                     agent_idx: n,
                     sort_row: home.at.y,

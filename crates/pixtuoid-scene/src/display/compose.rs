@@ -767,7 +767,10 @@ fn collect_pieces(
     push_creatures(frame, office, &mut order);
     let replaced = crate::signals::rooms::arcades(frame, layout);
     for mut fixture in layout.fixtures().filter(|f| inputs.text.hangs(f.kind)) {
-        if replaced.iter().any(|spot| spot.replaces.kind == fixture.kind) {
+        if replaced
+            .iter()
+            .any(|spot| spot.replaces.kind == fixture.kind)
+        {
             continue;
         }
         if fixture.kind == crate::layout::FixtureKind::NeonSign {

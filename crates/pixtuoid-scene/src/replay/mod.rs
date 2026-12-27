@@ -173,6 +173,11 @@ impl Replay {
         &self.scene
     }
 
+    /// The office as [`Self::advance`] last left it.
+    pub fn scene(&self) -> &SceneState {
+        &self.scene
+    }
+
     /// Takes a new layout, as [`SceneState::set_capacities`].
     pub fn set_capacities(&mut self, capacities: [usize; MAX_FLOORS], now: SystemTime) {
         self.scene.set_capacities(capacities, now);
@@ -441,7 +446,7 @@ fn within(day: &Day, span: &Span) -> Option<Range<u64>> {
 fn stay(day: &Day, agent: &DayAgent) -> Option<Range<u64>> {
     let mut spans = agent.spans.iter().filter_map(|span| within(day, span));
     let first = spans.next()?;
-    Some(first.start..spans.last().map_or(first.end, |last| last.end))
+    Some(first.start..spans.next_back().map_or(first.end, |last| last.end))
 }
 
 /// When something goes on. A session left open with nothing to do is as good as
@@ -563,8 +568,11 @@ fn heard(
         let another_pair =
             |talk: &Talk, shown: &Talk| (talk.from, talk.to) != (shown.from, shown.to);
         let any = |_: &Talk, _: &Talk| true;
-        let tests: [&dyn Fn(&Talk, &Talk) -> bool; 3] = [&strangers, &another_pair, &any];
-        for differs in tests {
+        for differs in [
+            &strangers as &dyn Fn(&Talk, &Talk) -> bool,
+            &another_pair,
+            &any,
+        ] {
             for &(at, n) in second {
                 let shown = &heard[first..];
                 if shown.len() == TALKS_A_SECOND {

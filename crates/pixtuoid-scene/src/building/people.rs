@@ -336,7 +336,7 @@ impl People {
             let star = &self.stars[of];
             let at = (
                 x + b.screen.0 / 2 - i32::from(star.width()) / 2,
-                floor - (b.desk_h + i32::from(star.height())) / 2,
+                floor - i32::midpoint(b.desk_h, i32::from(star.height())),
             );
             stamp(buf, star, at);
         }

@@ -259,7 +259,7 @@ fn signals(cast: &[Actor], now: SystemTime, only: Option<&str>) -> Signals {
         }
         "hands" => {
             let waits = |n: usize| {
-                let secs = if n % 2 == 0 { 10 } else { 150 };
+                let secs = if n.is_multiple_of(2) { 10 } else { 150 };
                 (id(n), agent(Some((WaitKind::User, secs, false)), None, 0))
             };
             kept.agents = (0..cast.len()).map(waits).collect();
