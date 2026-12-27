@@ -231,7 +231,7 @@ const GIT_WORK: &[&str] = &[
 pub(super) const MAIN: &[&str] = &["main", "master"];
 
 /// The longest script read; past it a script is data.
-const SCRIPT_MAX: usize = 64 * 1024;
+pub(super) const SCRIPT_MAX: usize = 64 * 1024;
 
 /// How deep a script in a script is followed.
 const NESTED_MAX: u8 = 2;

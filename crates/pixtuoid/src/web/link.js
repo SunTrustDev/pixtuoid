@@ -62,7 +62,7 @@ export async function focus(id) {
 
 /** The last day's work, for a replay. */
 export async function day() {
-  const reply = await fetch("/day");
+  const reply = await fetch("/day", { headers: { "X-Pixtuoid": "1" } });
   if (!reply.ok) throw new Error(`the day: ${reply.status}`);
   return reply.text();
 }

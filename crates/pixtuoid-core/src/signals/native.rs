@@ -162,7 +162,9 @@ async fn follow(roots: Roots, project_at: ProjectAt, tx: watch::Sender<Arc<Signa
             (office, signals)
         });
         let Ok((back, signals)) = step.await else {
-            tracing::error!("following the transcripts failed; the office's signals stand still");
+            tracing::error!("following the transcripts failed; the office shows no signals now");
+            // Better none than a hand raised for good.
+            tx.send_replace(Arc::default());
             return;
         };
         office = back;
@@ -286,6 +288,12 @@ impl Office {
     fn walk(&mut self, roots: &[PathBuf], now: u64) {
         let found = find(roots, week_start(now));
         let from = now.saturating_sub(REMEMBERED);
+        // One long quiet that was written again is in use again.
+        for file in &found {
+            if let Some(own) = self.files.get_mut(&file.path) {
+                own.written_ms = own.written_ms.max(file.written_ms);
+            }
+        }
         self.files.retain(|_, file| file.written_ms >= from);
         let new: Vec<Found> = (found.iter())
             .filter(|file| file.written_ms >= from && !self.files.contains_key(&file.path))
@@ -318,9 +326,14 @@ impl Office {
         let mut notes = Vec::new();
         let mut new = Vec::new();
         for path in due {
-            let Ok(meta) = std::fs::metadata(&path) else {
-                self.files.remove(&path);
-                continue;
+            let meta = match std::fs::symlink_metadata(&path) {
+                Ok(meta) if meta.is_file() => meta,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    self.files.remove(&path);
+                    continue;
+                }
+                // A link, or one that can't be looked at now.
+                _ => continue,
             };
             let size = meta.len();
             let Some(file) = self.files.get_mut(&path) else {

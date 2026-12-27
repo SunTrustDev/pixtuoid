@@ -102,7 +102,7 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   orca.panels.handle('office.latest', () => ({ line: latest, signals }))
   orca.panels.handle('office.day', async () => {
-    const reply = await fetch(`${SERVER}/day`).catch(() => null)
+    const reply = await fetch(`${SERVER}/day`, { headers: { 'X-Pixtuoid': '1' } }).catch(() => null)
     return { json: reply?.ok ? await reply.text() : null }
   })
   orca.panels.handle('office.focus', async ({ id }) => {

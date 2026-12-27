@@ -282,6 +282,8 @@ pub(super) struct Counts {
     pub(super) working: usize,
     pub(super) waiting: usize,
     pub(super) stuck: usize,
+    /// Nobody answers for the company: its counts are old.
+    pub(super) offline: bool,
 }
 
 /// The rows between the roof and its sign, where the cups stand.
@@ -305,6 +307,9 @@ const CUP_STEP: i32 = 21;
 impl Counts {
     /// The sign's words, whole if they fit `w`.
     fn words(self, w: i32) -> Vec<(String, Rgb)> {
+        if self.offline {
+            return vec![("offline".to_owned(), ALARM)];
+        }
         let say = |whole: bool| -> Vec<(String, Rgb)> {
             let word = |n: usize, long: &str, short: &str| {
                 format!("{n} {}", if whole { long } else { short })

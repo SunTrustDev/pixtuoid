@@ -8,7 +8,7 @@ use std::borrow::Cow;
 use serde::Deserialize;
 use serde::de::{DeserializeOwned, IgnoredAny};
 
-use super::commands::{MAIN, Step, steps};
+use super::commands::{MAIN, SCRIPT_MAX, Step, steps};
 use super::one_line;
 use crate::id::fnv1a;
 use crate::source::decoder::rfc3339_to_epoch;
@@ -681,8 +681,15 @@ impl Trace<'_> {
             })
             .collect();
         ended.sort_by_key(|(node, _)| (node.status.is_none(), node.end_seq));
+        // Commands nest, so a small script can be cut into far more text than it is.
+        let mut left = 4 * SCRIPT_MAX;
         ended
             .into_iter()
+            .take_while(|(_, text)| {
+                let fits = left >= text.len();
+                left = left.saturating_sub(text.len().max(1));
+                fits
+            })
             .flat_map(|(node, text)| {
                 let passed = node.status == Some(0);
                 steps(text).into_iter().map(move |step| (step, passed))

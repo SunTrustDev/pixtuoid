@@ -167,6 +167,8 @@ impl LiveOffice {
                 .map_or(0, Replay::covers)
                 .min(px.1 / 2);
             let shown = (px.0, px.1 - foot);
+            self.building
+                .set_offline(self.offline && self.replay.is_none());
             let mut picture = self.building.draw(scene, self.theme, now, shown).clone();
             if let Some(replay) = &self.replay {
                 let street = picture.get(0, shown.1 - 1);
@@ -290,7 +292,7 @@ impl LiveOffice {
     /// Each floor anyone sits on, from the top, as JSON
     /// `[{"floor","projects":[{"name","color","agents","running","waiting"}…]}…]`.
     pub fn directory(&self) -> String {
-        serde_json::to_string(&directory(self.remote.scene())).unwrap_or_default()
+        serde_json::to_string(&directory(self.scene_shown())).unwrap_or_default()
     }
 
     /// What the thing at unit `(x, y)` of the frame on screen says of itself,
@@ -301,7 +303,7 @@ impl LiveOffice {
         let hit = self.hit(x, y)?;
         let pets = self.session.showing_pets(&self.pets, now);
         let act = hit.action(pets.petting).is_some();
-        let rows = pixtuoid_scene::tooltip::for_hit(hit, self.remote.scene(), now, pets)
+        let rows = pixtuoid_scene::tooltip::for_hit(hit, self.scene_shown(), now, pets)
             .map(|tip| rows(&tip.card(self.theme)))
             .unwrap_or_default();
         serde_json::to_string(&Tip {
@@ -337,13 +339,15 @@ impl LiveOffice {
 
     /// Pick the next floor with anyone on it, `up` or down; whether there was one.
     pub fn steer_building(&mut self, up: bool) -> bool {
-        let scene = self.remote.scene();
+        let scene = (self.replay.as_ref()).map_or_else(|| self.remote.scene(), Replay::scene);
         self.building.steer(up, scene)
     }
 
     /// Go into the picked floor.
     pub fn enter_building(&mut self, now_ms: f64) {
         self.whole = false;
+        // One under way when the building came up never got to land.
+        self.session.cancel_slide();
         self.go_to(self.building.selected(), now_ms);
     }
 
@@ -409,7 +413,8 @@ impl LiveOffice {
             // Between floors: whoever the slide lands by is picked then.
             return true;
         };
-        self.pick.steer((dx, dy), hits, self.remote.scene())
+        let scene = (self.replay.as_ref()).map_or_else(|| self.remote.scene(), Replay::scene);
+        self.pick.steer((dx, dy), hits, scene)
     }
 
     /// Pick the agent whose figure or name is at unit `(x, y)`; whether there
@@ -508,6 +513,11 @@ impl LiveOffice {
             pack,
             pick: Pick::default(),
         })
+    }
+
+    /// The scene on screen: the live one, or that of the day playing.
+    fn scene_shown(&self) -> &pixtuoid_core::SceneState {
+        (self.replay.as_ref()).map_or_else(|| self.remote.scene(), Replay::scene)
     }
 
     fn hit(&self, x: u16, y: u16) -> Option<SceneHit<'_>> {

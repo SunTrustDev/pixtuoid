@@ -320,6 +320,12 @@ pub(crate) fn plan(floor: Floor<'_>, walks: &mut Walks, planner: &mut Planner<'_
     if floor.signals().talks.is_empty() && walks.values().all(|w| w.errand.is_none()) {
         return;
     }
+    // Whoever left the floor left their errand on it.
+    for (&id, walk) in walks.iter_mut() {
+        if walk.errand.is_some() && floor.seated(id).is_none() {
+            walk.errand = None;
+        }
+    }
     call_back(floor, walks, planner);
     if !planner.motion.motions_take_time() {
         return;

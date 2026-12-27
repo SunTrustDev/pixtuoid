@@ -188,6 +188,7 @@ function showBuilding() {
   paintIn(0);
 }
 
+let gathering = false;
 /** Play the last day back, or stop. */
 async function playDay() {
   if (office.day_shown()) {
@@ -195,6 +196,8 @@ async function playDay() {
     paintIn(0);
     return;
   }
+  if (gathering) return;
+  gathering = true;
   say("Gathering the day…", 60_000);
   try {
     office.play_day(await day(), Date.now(), REPLAY_MS);
@@ -202,6 +205,8 @@ async function playDay() {
     paintIn(0);
   } catch {
     say("The day could not be read");
+  } finally {
+    gathering = false;
   }
 }
 

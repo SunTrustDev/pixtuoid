@@ -3,7 +3,8 @@
 // Its remote picks agents, with arrows or a pointer: OK opens one's card, OK
 // again their terminal on this PC, Back undoes. Left alone, it tours the floors.
 // It needs `pixtuoid web` running, scripts/build-web-app.sh built, and ffmpeg
-// with NVENC. It shows session names to the addresses it allows, and nobody else.
+// with NVENC. It shows the office, with session names and an open card's text, to
+// the addresses it allows, and nobody else.
 import { constants, setPriority } from "node:os";
 const [bind, port, ...allowed] = Bun.argv.slice(2);
 // A little work, but on time: under a build that fills the CPU the picture
@@ -58,7 +59,8 @@ void follow();
 let leave = 0;
 function tour(now: number) {
   if (office.day_shown()) {
-    if (!office.day_over()) leave = now + CARD;
+    // A day left paused is left.
+    if (!paused && !office.day_over()) leave = now + CARD;
     else if (now >= leave) office.stop_day();
     return;
   }
@@ -88,20 +90,21 @@ let paused = false;
 /** What the last press leads to, for the screen to say. */
 let hint = "";
 
-let gathering = false;
-async function playDay() {
-  if (gathering) return;
-  gathering = true;
+/** The day on its way, and what to say once it is here. */
+let gathering: Promise<string> | undefined;
+async function playDay(): Promise<string> {
   try {
-    const reply = await fetch(`${OFFICE}/day`);
+    const reply = await fetch(`${OFFICE}/day`, { headers: { "X-Pixtuoid": "1" } });
     if (!reply.ok) throw new Error(`the day: ${reply.status}`);
     office.play_day(await reply.text(), Date.now(), REPLAY);
     office.show_building(true);
     paused = false;
+    return "\u25c0\u25b6: jump \u00b7 OK: pause \u00b7 \u25b2: the office \u00b7 Back: stop";
   } catch (error) {
     console.log(String(error));
+    return "The day could not be read";
   } finally {
-    gathering = false;
+    gathering = undefined;
   }
 }
 
@@ -111,6 +114,7 @@ function pressDay(key: string): boolean {
   if (key === "ArrowLeft" || key === "ArrowRight") office.seek_day(key === "ArrowLeft" ? -0.05 : 0.05, now);
   else if (key === "ArrowUp" || key === "ArrowDown") office.show_building(!office.building_shown());
   else if (key === "Enter") {
+    if (office.day_over()) return true;
     paused = !paused;
     office.pause_day(paused, now);
   } else if (key === "Back") {
@@ -126,7 +130,7 @@ function pressBuilding(key: string): boolean {
   else if (key === "Enter") office.enter_building(Date.now());
   else if (key === "ArrowRight") {
     hint = "Gathering the last day\u2026";
-    void playDay();
+    gathering ??= playDay();
   } else return false;
   return true;
 }
@@ -264,7 +268,9 @@ const page = `<!doctype html><html lang="it"><meta charset="utf-8"><title>Uffici
 #tip{position:fixed;left:50%;bottom:6vh;transform:translateX(-50%);padding:1.6vh 2.4vw;border-radius:1.4vh;background:#000b;color:#fff;font:600 3.4vh system-ui,sans-serif;transition:opacity .6s}</style>
 <video id="v" muted autoplay playsinline></video><div id="tip"></div>
 <script>
-const v = document.getElementById("v"), tip = document.getElementById("tip"), errors = [], app = location.search === "?app";
+const v = document.getElementById("v"), tip = document.getElementById("tip"), errors = [], above = [...location.ancestorOrigins ?? []],
+  // Only the app frames it: a site that did would press its keys.
+  app = location.search === "?app" && above.length === 1 && !/^https?:/.test(above[0]);
 tip.textContent = app ? "Arrows: pick an agent \\u00b7 OK: open their card \\u00b7 Back: the whole company" : "Press OK, then point at an agent";
 addEventListener("error", (e) => errors.push(String(e.message)));
 setTimeout(() => (tip.style.opacity = 0), 12000);
@@ -273,7 +279,8 @@ const post = (path, body) => fetch(path, { method: "POST", body });
 let hush;
 // Whether the press did something.
 const press = async (name) => {
-  const { used, say } = await (await post("/key", name)).json();
+  const { used, say, more } = await (await post("/key", name)).json();
+  if (more) void press("more").catch(() => {});
   if (say) { tip.textContent = say; tip.style.opacity = 1; clearTimeout(hush); hush = setTimeout(() => (tip.style.opacity = 0), 8000); }
   return used;
 };
@@ -313,7 +320,7 @@ async function play() {
   await new Promise((r) => media.addEventListener("sourceopen", r, { once: true }));
   const buffer = media.addSourceBuffer('video/mp4; codecs="avc1.640029"');
   const settled = () => new Promise((r, no) => { buffer.addEventListener("updateend", r, { once: true }); buffer.addEventListener("error", no, { once: true }); });
-  const reader = (await fetch("/video")).body.getReader();
+  const reader = (await fetch("/video", { headers: { "X-Pixtuoid": "1" } })).body.getReader();
   void v.play();
   for (;;) {
     const { done, value } = await reader.read();
@@ -332,7 +339,7 @@ async function play() {
 let last = { t: performance.now(), n: 0, d: 0 };
 setInterval(() => {
   const q = v.getVideoPlaybackQuality(), t = performance.now(), b = v.buffered;
-  fetch("/report", { method: "POST", body: JSON.stringify({ page: [innerWidth, innerHeight], full: !!document.fullscreenElement, video: [v.videoWidth, v.videoHeight], fps: +((q.totalVideoFrames - last.n) / (t - last.t) * 1000).toFixed(1), dropped: q.droppedVideoFrames - last.d, behind: b.length ? +(b.end(b.length - 1) - v.currentTime).toFixed(2) : null, paused: v.paused, stalls, target: +target.toFixed(1), rate: v.playbackRate, key, errors: errors.splice(0) }) }).catch(() => {});
+  fetch("/report", { method: "POST", body: JSON.stringify({ page: [innerWidth, innerHeight], in: above, full: !!document.fullscreenElement, video: [v.videoWidth, v.videoHeight], fps: +((q.totalVideoFrames - last.n) / (t - last.t) * 1000).toFixed(1), dropped: q.droppedVideoFrames - last.d, behind: b.length ? +(b.end(b.length - 1) - v.currentTime).toFixed(2) : null, paused: v.paused, stalls, target: +target.toFixed(1), rate: v.playbackRate, key, errors: errors.splice(0) }) }).catch(() => {});
   last = { t, n: q.totalVideoFrames, d: q.droppedVideoFrames };
 }, 5000);
 let version;
@@ -341,21 +348,24 @@ setInterval(async () => { try { const now = await (await fetch("/version")).text
 const version = String(Date.now());
 
 const server = Bun.serve({
-  hostname: bind, port: Number(port), idleTimeout: 0,
+  hostname: bind, port: Number(port), idleTimeout: 0, maxRequestBodySize: 16_384,
   async fetch(request, server) {
     const screen = server.requestIP(request)?.address ?? "";
-    if (!allowed.includes(screen)) return new Response(null, { status: 403 });
+    // A name of another site's pointed here is not this one.
+    if (!allowed.includes(screen) || request.headers.get("host") !== server.url.host) return new Response(null, { status: 403 });
     const { pathname } = new URL(request.url), post = request.method === "POST";
     // Another site open on an allowed machine may not press for it.
     if (post && request.headers.get("origin") !== server.url.origin) return new Response(null, { status: 403 });
     if (post && pathname === "/report") {
-      console.log(`${new Date().toLocaleTimeString("it")} ${await request.text()} | PC ${frames ? (cost / frames).toFixed(1) : "-"} ms a frame, ${((cost / Math.max(1, performance.now() - handled)) * 100).toFixed(0)}% of a core, ${viewers} watching, floor ${office.floor() + 1}/${office.floors()}`);
+      console.log(`${new Date().toLocaleTimeString("it")} ${(await request.text()).slice(0, 2000).replace(/\p{Cc}/gu, "")} | PC ${frames ? (cost / frames).toFixed(1) : "-"} ms a frame, ${((cost / Math.max(1, performance.now() - handled)) * 100).toFixed(0)}% of a core, ${viewers} watching, floor ${office.floor() + 1}/${office.floors()}`);
       cost = frames = 0; handled = performance.now();
       return new Response(null, { status: 204 });
     }
     if (post && pathname === "/key") {
-      const used = press((await request.text()).slice(0, 20));
-      return Response.json({ used, say: hint });
+      const key = await request.text();
+      if (key === "more") return Response.json({ used: true, say: await gathering });
+      const used = press(key);
+      return Response.json({ used, say: hint, more: gathering !== undefined });
     }
     if (post && pathname === "/point") {
       const { x, y, click } = await request.json() as { x: number; y: number; click: boolean };
@@ -367,6 +377,8 @@ const server = Bun.serve({
     if (pathname === "/") return new Response(page, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
     // The app's shell asks from its own origin.
     if (pathname === "/version") return new Response(version, { headers: { "access-control-allow-origin": "*" } });
+    // Another site can neither read the picture nor end the stream a screen watches.
+    if (pathname === "/video" && !request.headers.has("x-pixtuoid")) return new Response(null, { status: 403 });
     if (pathname === "/video") return video(screen, request.signal);
     return new Response(null, { status: 404 });
   },

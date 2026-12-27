@@ -57,7 +57,7 @@ const HEADERS: &str = "Cache-Control: no-store\r\n\
     Cross-Origin-Resource-Policy: same-origin\r\n\
     Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; \
     style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; \
-    form-action 'none'\r\n";
+    form-action 'none'; frame-ancestors 'none'\r\n";
 
 /// The page's files: its path, type and bytes. The last two are
 /// `scripts/build-web-app.sh`'s.
@@ -322,6 +322,10 @@ impl Page {
             return self.stream(stream).await;
         }
         if request.path == DAY {
+            // It takes seconds of this machine: not for another site to ask.
+            if !request.ours {
+                return reply(&mut stream, "403 Forbidden").await;
+            }
             let day = serde_json::to_vec(&self.day(request.since()).await?)?;
             return send(&mut stream, "application/json", &day).await;
         }
@@ -475,7 +479,11 @@ mod tests {
     }
 
     /// What `target` answers a page with these signals, till it is `enough` or its end.
-    async fn answered(target: &str, signals: Signals, enough: fn(&str) -> bool) -> String {
+    async fn answered(
+        (target, more): (&str, &str),
+        signals: Signals,
+        enough: fn(&str) -> bool,
+    ) -> String {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let (_scenes, scene) = SceneSink::latest([1; MAX_FLOORS]);
@@ -490,7 +498,7 @@ mod tests {
         let mut tcp = TcpStream::connect((Ipv4Addr::LOCALHOST, port))
             .await
             .unwrap();
-        let ask = format!("GET {target} HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n");
+        let ask = format!("GET {target} HTTP/1.1\r\nHost: localhost:{port}\r\n{more}\r\n");
         tcp.write_all(ask.as_bytes()).await.unwrap();
         let mut got = Vec::new();
         while !enough(&String::from_utf8_lossy(&got)) {
@@ -510,7 +518,7 @@ mod tests {
         let mut told = Signals::default();
         told.projects
             .insert("app\n".into(), signals::Project::default());
-        let got = answered(EVENTS, told.clone(), |got| {
+        let got = answered((EVENTS, ""), told.clone(), |got| {
             (got.split_once("event: ")).is_some_and(|(_, event)| event.contains("\n\n"))
         })
         .await;
@@ -526,7 +534,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_replay_is_answered_as_json_with_the_pages_headers() {
-        let got = answered(DAY, Signals::default(), |_| false).await;
+        let refused = answered((DAY, ""), Signals::default(), |_| false).await;
+        assert!(refused.starts_with("HTTP/1.1 403"), "{refused}");
+        let got = answered((DAY, "X-Pixtuoid: 1\r\n"), Signals::default(), |_| false).await;
         let (head, body) = got.split_once("\r\n\r\n").expect("a reply");
         assert!(
             head.contains("application/json") && head.contains("same-origin"),

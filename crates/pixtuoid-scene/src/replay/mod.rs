@@ -47,9 +47,12 @@ const STATE_HELD: Duration = Duration::from_millis(400);
 /// How many messages may start on their way in a second.
 const TALKS_A_SECOND: usize = 3;
 
-/// How long a message, or a run that ended, stays among the signals: past any
-/// flight or storm drawn of it.
+/// How long a message stays among the signals: past any flight drawn of it.
 const TOLD_FOR: Duration = Duration::from_secs(10);
+
+/// How long a run that ended stays among them: enough for its rack to show how,
+/// and too short for the sky, which would turn on it and snap back.
+const RUN_TOLD_FOR: Duration = Duration::from_secs(3);
 
 /// How many of the latest wins stay among the signals.
 const WINS_KEPT: usize = 32;
@@ -404,15 +407,17 @@ impl Replay {
     /// longer news.
     fn tell(&mut self, now: SystemTime) {
         let now_ms = epoch_ms(now);
-        let news = |at_ms: u64| Duration::from_millis(now_ms.saturating_sub(at_ms)) <= TOLD_FOR;
+        let since = |at_ms: u64| Duration::from_millis(now_ms.saturating_sub(at_ms));
+        let news = |at_ms: u64| since(at_ms) <= TOLD_FOR;
+        let recent = |at_ms: u64| since(at_ms) <= RUN_TOLD_FOR;
         let ended = |run: &pixtuoid_core::signals::Run| run.ended.map_or(now_ms, |end| end.at_ms);
         let signals = &mut self.scene.signals;
         if !(signals.talks.iter().all(|talk| news(talk.at_ms))
-            && signals.runs.iter().all(|run| news(ended(run))))
+            && signals.runs.iter().all(|run| recent(ended(run))))
         {
             let signals = Arc::make_mut(signals);
             signals.talks.retain(|talk| news(talk.at_ms));
-            signals.runs.retain(|run| news(ended(run)));
+            signals.runs.retain(|run| recent(ended(run)));
         }
 
         let moment = self.map.day(self.elapsed);

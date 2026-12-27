@@ -60,6 +60,7 @@ pub struct Building {
     props: Props,
     elevator: Elevator,
     picture: RgbBuffer,
+    offline: bool,
 }
 
 impl Building {
@@ -79,7 +80,13 @@ impl Building {
             props: Props::new(),
             elevator: Elevator::default(),
             picture: empty(),
+            offline: false,
         }
+    }
+
+    /// Whether what it draws is old, its office not answering: its sign says so.
+    pub fn set_offline(&mut self, offline: bool) {
+        self.offline = offline;
     }
 
     /// Draws the company at `px` buffer pixels (640x360 on the TV) and returns
@@ -155,7 +162,10 @@ impl Building {
             let end = room.at.right() - ink::GLYPH_W;
             trays.extend(room.more.iter().map(|&id| (id, (end, floor - tray.1))));
         }
-        let mut counts = Counts::default();
+        let mut counts = Counts {
+            offline: self.offline,
+            ..Counts::default()
+        };
         for id in plan::present(scene).map(|agent| agent.agent_id) {
             match mood(id) {
                 Some(Mood { act: Act::Asks, .. }) => counts.waiting += 1,
