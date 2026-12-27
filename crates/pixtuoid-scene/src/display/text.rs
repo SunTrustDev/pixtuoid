@@ -463,29 +463,48 @@ impl TextRun {
         runs
     }
 
-    /// `bubble` over its speaker's `badge`, in the tooltip's ink on its plate.
+    /// `bubble`'s lines, top to bottom, over its speaker's `badge`, on one plate
+    /// as wide as the longest: in the tooltip's ink on its plate, but a starred
+    /// speaker's real words on their name's, so the two read as one.
     pub(crate) fn bubble(
         bubble: &crate::chitchat::ChitchatBubble,
         badge: &Badge,
         theme: &Theme,
-    ) -> Self {
+    ) -> impl Iterator<Item = Self> {
         let Badge {
             at, within, zoom, ..
         } = *badge;
+        let real = matches!(bubble.text, crate::chitchat::Words::Said(_));
+        let (ink, plate) = if real && badge.starred {
+            (badge.name.ink, badge.plate)
+        } else {
+            (theme.ui.tooltip_text, theme.ui.tooltip_bg)
+        };
+        // A cell of plate at each end, or the letters run into the room.
+        let edge = usize::from(real);
         let lift = BUBBLE_LIFT + (zoom - 1) * crate::layout::CELL_ROWS;
-        Self {
-            at: Point {
-                x: at.x,
-                y: at.y.saturating_sub(lift),
-            },
-            align: Align::Over,
-            within,
-            spans: vec![TextSpan::new(bubble.text, theme.ui.tooltip_text)],
-            plate: Some(theme.ui.tooltip_bg),
-            ring: None,
-            zoom,
-            role: TextRole::Bubble(bubble.speaker),
-        }
+        let lines = bubble.text.lines();
+        let widest = bubble.text.lines().map(cells).max().unwrap_or(0);
+        let count = lines.len() as u16;
+        lines.zip(1..).map(move |(line, nth)| {
+            let pad = usize::from(widest - cells(line));
+            let (west, east) = (edge + pad / 2, edge + pad - pad / 2);
+            let text = format!("{:west$}{line}{:east$}", "", "");
+            let above = (count - nth) * zoom * crate::layout::CELL_ROWS;
+            Self {
+                at: Point {
+                    x: at.x,
+                    y: at.y.saturating_sub(lift + above),
+                },
+                align: Align::Over,
+                within,
+                spans: vec![TextSpan::new(text, ink)],
+                plate: Some(plate),
+                ring: None,
+                zoom,
+                role: TextRole::Bubble(bubble.speaker),
+            }
+        })
     }
 
     /// Its spans' text, end to end.

@@ -326,24 +326,34 @@ pub(crate) fn resolve_wander_target(
     else {
         return amble();
     };
+    waypoint_target(layout, wp_idx, origin).unwrap_or_else(amble)
+}
+
+/// The trip to waypoint `wp_idx` from `origin`; `None` where no allowed side of
+/// it is reachable.
+pub(crate) fn waypoint_target(
+    layout: &SceneLayout,
+    wp_idx: usize,
+    origin: HomeDesk,
+) -> Option<WanderTarget> {
     let wp = layout.waypoints[wp_idx];
     // The A*-reachable approach point on an allowed side, NOT the raw blocked
     // `wp.pos` (which made A* detour and the sprite pop).
     let dest = layout.approach_point(wp.kind.furniture(), wp.pos, origin.at, wp.facing);
     if dest == wp.pos {
-        return amble();
+        return None;
     }
     // Seat foot cell: the walk SETTLES from `dest` onto it and the sprite renders
     // there. `None` for obstacles — the agent stands AT `dest`.
     let seat = crate::layout::seated_foot_cell(wp.kind.furniture(), wp.pos, layout.inner);
-    WanderTarget {
+    Some(WanderTarget {
         dest,
         kind: WanderKind::Named {
             wp_idx,
             kind: wp.kind,
             seat,
         },
-    }
+    })
 }
 
 #[cfg(test)]

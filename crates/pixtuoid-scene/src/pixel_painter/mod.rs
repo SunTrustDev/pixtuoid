@@ -304,6 +304,7 @@ pub(crate) fn paint_frame(ctx: &mut PaintCtx<'_>, frame: &SimFrame) -> Drawn {
             let badge = drawn.badges.iter().find(|b| b.agent == bubble.speaker)?;
             Some(TextRun::bubble(bubble, badge, ctx.theme))
         })
+        .flatten()
         .collect();
     // The floor's day/night wash, over the foreground: the overlays above run
     // before any drawable exists, so nothing painted carries a time-of-day term.
