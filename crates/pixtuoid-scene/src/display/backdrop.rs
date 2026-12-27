@@ -58,6 +58,8 @@ pub(crate) enum Covering {
         hue: Rgb,
         filled: bool,
     },
+    /// The golden border of a zone that has grown all it can.
+    Gilt,
 }
 
 impl Covering {

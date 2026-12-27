@@ -165,6 +165,8 @@ pub struct Project {
     /// How far its office has grown, 0 to [`Project::TOP_LEVEL`], from the
     /// work done on it over the last week. It never drops within a day.
     pub level: u8,
+    /// When it reached its level, while watched; `None` for one it had from the start.
+    pub grown_ms: Option<u64>,
     /// The bug that keeps coming back.
     pub bug: Option<Bug>,
 }

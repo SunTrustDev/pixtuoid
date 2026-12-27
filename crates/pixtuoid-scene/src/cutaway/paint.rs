@@ -212,6 +212,7 @@ fn paint_backdrop(
                 paint_runner(at, [base, stripe, edge], pen, buf);
             }
             Covering::Zone { hue, filled } => paint_zone(at, hue, filled, pen, buf),
+            Covering::Gilt => paint_gilt(at, pen, buf),
         }
     }
     paint_wall(backdrop, scale, pen, buf);
@@ -953,6 +954,34 @@ fn paint_zone(at: Bounds, hue: crate::sprite::Rgb, filled: bool, pen: Pen, buf: 
         *blends
             .entry((under, key))
             .or_insert_with(|| under.mix(hue, t))
+    });
+}
+
+/// A gilt border's bands from its edge in, a gold leaf between two shades.
+const GILT: [u32; 4] = [0x008a_5a12, 0x00ff_e27a, 0x00e0_a526, 0x008a_5a12];
+/// A gilt corner's size, in logical units.
+const GILT_CORNER: u16 = 2;
+
+/// A golden border along the inside of `at`, a square boss at each corner.
+fn paint_gilt(at: Bounds, pen: Pen, buf: &mut RgbBuffer) {
+    let (w, h) = (pen.art(at.width).0, pen.art(at.height).0);
+    let r = ArtRect {
+        x: pen.art(at.x),
+        y: pen.art(at.y),
+        w: ArtPx(w),
+        h: ArtPx(h),
+    };
+    let leaf = GILT.map(crate::sprite::Rgb::from_u32);
+    let boss = pen.art(GILT_CORNER).0;
+    pen.recolour(buf, r, |dx, dy, under| {
+        let (x, y) = (dx.min(w - 1 - dx), dy.min(h - 1 - dy));
+        let band = if x < boss && y < boss {
+            // A boss's bands run round it, not round the zone.
+            x.min(y).min(boss - 1 - x).min(boss - 1 - y)
+        } else {
+            x.min(y)
+        };
+        leaf.get(usize::from(band)).copied().unwrap_or(under)
     });
 }
 

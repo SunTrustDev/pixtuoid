@@ -314,7 +314,8 @@ pub(crate) fn compose_at<'a>(
         signs
     };
     let mut backdrop = crate::display::Backdrop::of(office.layout, theme);
-    let zones = super::zones::coverings(&frame.zones, &frame.agents, office.layout);
+    let mut zones = super::zones::coverings(&frame.zones, &frame.agents, office.layout);
+    zones.extend(crate::signals::rooms::coverings(frame, office.layout));
     backdrop.coverings.splice(0..0, zones);
     collected.extend(signs(office, &host_text.signs));
     let sorted = depth_sort(
@@ -727,7 +728,11 @@ fn collect_pieces(
         ..Default::default()
     };
     push_creatures(frame, office, &mut order);
+    let replaced = crate::signals::rooms::arcades(frame, layout);
     for mut fixture in layout.fixtures().filter(|f| inputs.text.hangs(f.kind)) {
+        if replaced.iter().any(|spot| spot.replaces.kind == fixture.kind) {
+            continue;
+        }
         if fixture.kind == crate::layout::FixtureKind::NeonSign {
             (fixture.visual, _) = layout.board_panel_for(text);
         }

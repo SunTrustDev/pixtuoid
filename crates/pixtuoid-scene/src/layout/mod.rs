@@ -30,6 +30,7 @@ pub use decor::{
     Facing, Furniture, FurnitureDef, PlantKind, PodDecor, WallDecor, WaypointKind, furniture_def,
 };
 pub(crate) use decor::{repels_plants, seated_sort_row};
+pub(crate) use mask::BASEBOARD_H;
 pub(crate) use placement::{Pivot, anchored_top_left, sort_row_at};
 pub(crate) use reach::ReachSet;
 pub(crate) use rooms::meeting::{COAT_HOOK_DX, COAT_RACK_BASE_DY, COAT_W, coat_rack_rect_at};
