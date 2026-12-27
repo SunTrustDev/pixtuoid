@@ -15,6 +15,22 @@ use serde::{Deserialize, Serialize};
 
 use crate::id::AgentId;
 
+#[cfg(feature = "native")]
+mod commands;
+#[cfg(feature = "native")]
+mod day;
+#[cfg(feature = "native")]
+mod fold;
+#[cfg(feature = "native")]
+mod native;
+#[cfg(feature = "native")]
+mod omp;
+
+#[cfg(feature = "native")]
+pub use day::day;
+#[cfg(feature = "native")]
+pub use native::watch;
+
 /// How many characters of a message, a command or a title are kept.
 pub const TEXT_MAX: usize = 120;
 
@@ -165,6 +181,8 @@ pub struct Project {
     /// How far its office has grown, 0 to [`Project::TOP_LEVEL`], from the
     /// work done on it over the last week. It never drops within a day.
     pub level: u8,
+    /// When it reached its level, while watched; `None` for one it had from the start.
+    pub grown_ms: Option<u64>,
     /// The bug that keeps coming back.
     pub bug: Option<Bug>,
 }
@@ -244,8 +262,31 @@ pub enum Doing {
     Work,
     /// It waits for a job, a helper or a message.
     Wait,
+    /// It waits for nothing: what [`Wait::idle`] marks live.
+    Stuck,
     /// It waits for the user.
     User,
     /// It has nothing to do.
     Idle,
+}
+
+/// `text` as the one line a signal keeps of it.
+#[cfg(feature = "native")]
+fn one_line(text: &str) -> String {
+    let mut line = String::new();
+    for word in text.split_whitespace() {
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        // One past the cut shows that there is one.
+        line.extend(word.chars().filter(|c| !c.is_control()).take(TEXT_MAX + 1));
+        // Past any cut the rest needn't be read.
+        if line.len() > TEXT_MAX * char::MAX_LEN_UTF8 {
+            break;
+        }
+    }
+    if line.chars().count() > TEXT_MAX {
+        line = crate::source::decoder::ellipsize(&line, TEXT_MAX - 1);
+    }
+    line
 }

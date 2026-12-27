@@ -6,7 +6,9 @@
 //!
 //! It binds loopback alone, and answers only a request addressed to loopback by
 //! name: a site that rebinds its own name to 127.0.0.1 is refused, and any other
-//! site's script is kept from reading a reply by the same-origin policy.
+//! site's script is kept from reading a reply by the same-origin policy. That is
+//! what lets it tell the page the office's [`Signals`], which hold text of the
+//! transcripts and go nowhere else.
 
 use std::io::Write;
 use std::net::Ipv4Addr;
@@ -16,14 +18,17 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result, ensure};
 use pixtuoid_core::remote::{self, HEARTBEAT, Machine, Os};
+use pixtuoid_core::signals::{self, Day, Signals};
 use pixtuoid_core::source::claude_code::ClaudeCodeSource;
+use pixtuoid_core::source::omp;
 use pixtuoid_core::state::MAX_FLOORS;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, watch};
 use tokio::time::{Instant, interval_at, sleep, timeout};
 
 use crate::runtime::pipeline::{Pipeline, SceneSink, spawn_pipeline};
+use crate::runtime::project::project_at;
 use crate::runtime::{
     ConnectedSources, FALLBACK_DESKS, QuitArms, QuitSignal, RunConfig, SceneRx,
     format_source_death, unseen_deaths,
@@ -92,6 +97,15 @@ const FILES: [(&str, &str, &[u8]); 6] = [
 /// Where the page reads the office from.
 const EVENTS: &str = "/events";
 
+/// The name of the event that carries the signals. The scene's have none, so a
+/// page that knows no other passes these over.
+const SIGNALS: &str = "signals";
+
+/// Where the page asks for a stretch of time to replay, and the epoch
+/// milliseconds it starts at, the last day's without.
+const DAY: &str = "/day";
+const SINCE: &str = "since=";
+
 /// Serve the page until a quit signal, which the caller re-raises, or with
 /// `until_eof` until standard input closes: a host that starts this holds the
 /// other end, and even one that is killed lets go of it.
@@ -128,6 +142,12 @@ async fn serve(
 
     let capacities = [FALLBACK_DESKS; MAX_FLOORS];
     let (sink, scene) = SceneSink::latest(capacities);
+    let reads_omp = connected.contains(omp::SOURCE_NAME);
+    let signals = if reads_omp {
+        signals::watch(project_at)
+    } else {
+        watch::channel(Arc::default()).1
+    };
     let Pipeline { mut deaths_rx, .. } = spawn_pipeline(
         socket.unwrap_or_else(ClaudeCodeSource::default_socket_path),
         ConnectedSources::new(connected),
@@ -144,6 +164,8 @@ async fn serve(
     }
     let page = Page {
         scene,
+        signals,
+        days: reads_omp.then(|| Arc::new(Semaphore::new(1))),
         machine: Arc::new(Machine::new("this machine", Os::here())),
         port,
     };
@@ -198,6 +220,10 @@ async fn stdin_closed(watched: bool) {
 #[derive(Clone)]
 struct Page {
     scene: SceneRx,
+    signals: watch::Receiver<Arc<Signals>>,
+    /// Held while a [`Day`] is made, for it reads gigabytes; `None` with no
+    /// transcripts to make one from.
+    days: Option<Arc<Semaphore>>,
     machine: Arc<Machine>,
     port: u16,
 }
@@ -210,11 +236,12 @@ const OURS: &str = "x-pixtuoid";
 /// Where the page asks for an agent's terminal, before the agent's id.
 const FOCUS: &str = "/focus/";
 
-/// A request's method, path and `Host`, and whether it carries [`OURS`].
+/// A request's method, path, query and `Host`, and whether it carries [`OURS`].
 #[derive(Debug, PartialEq, Eq)]
 struct Request {
     method: String,
     path: String,
+    query: String,
     host: String,
     ours: bool,
 }
@@ -235,9 +262,11 @@ impl Request {
             }
             ours |= name.eq_ignore_ascii_case(OURS);
         }
+        let (path, query) = target.split_once('?').unwrap_or((target, ""));
         Some(Self {
             method: method.to_owned(),
-            path: target.split('?').next().unwrap_or(target).to_owned(),
+            path: path.to_owned(),
+            query: query.to_owned(),
             host: host?,
             ours,
         })
@@ -246,6 +275,15 @@ impl Request {
     /// The agent whose terminal it asks for.
     fn focuses(&self) -> Option<u64> {
         self.path.strip_prefix(FOCUS)?.parse().ok()
+    }
+
+    /// The moment it asks for a replay since.
+    fn since(&self) -> Option<u64> {
+        let mut asked = self.query.split('&');
+        asked
+            .find_map(|part| part.strip_prefix(SINCE))?
+            .parse()
+            .ok()
     }
 
     /// Whether it is addressed to this machine by a loopback name at `port`.
@@ -283,18 +321,12 @@ impl Page {
         if request.path == EVENTS {
             return self.stream(stream).await;
         }
+        if request.path == DAY {
+            let day = serde_json::to_vec(&self.day(request.since()).await?)?;
+            return send(&mut stream, "application/json", &day).await;
+        }
         match FILES.iter().find(|(path, ..)| *path == request.path) {
-            Some((_, kind, body)) => {
-                let head = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n\
-                     Connection: close\r\n{HEADERS}\r\n",
-                    body.len()
-                );
-                write(&mut stream, head.as_bytes()).await?;
-                write(&mut stream, body).await?;
-                stream.shutdown().await?;
-                Ok(())
-            }
+            Some((_, kind, body)) => send(&mut stream, kind, body).await,
             None => reply(&mut stream, "404 Not Found").await,
         }
     }
@@ -310,16 +342,26 @@ impl Page {
         Ok(focused.await?)
     }
 
-    /// The office as an event on each change and each [`HEARTBEAT`], until the
-    /// page goes.
+    /// What this machine's agents did since `since`.
+    async fn day(&self, since: Option<u64>) -> Result<Day> {
+        let Some(days) = &self.days else {
+            return Ok(Day::default());
+        };
+        let _one_at_a_time = days.acquire().await?;
+        Ok(tokio::task::spawn_blocking(move || signals::day(project_at, since)).await?)
+    }
+
+    /// The office as an event on each change and each [`HEARTBEAT`], and its
+    /// signals as one of their own on each change, until the page goes.
     async fn stream(self, mut stream: BufReader<TcpStream>) -> Result<()> {
         let head = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\
              {HEADERS}\r\nretry: 1000\n\n"
         );
         write(&mut stream, head.as_bytes()).await?;
-        let mut scene = self.scene;
+        let (mut scene, mut signals) = (self.scene, self.signals);
         scene.mark_changed();
+        signals.mark_changed();
         let mut heartbeat = interval_at(Instant::now() + HEARTBEAT, HEARTBEAT);
         let mut gone = [0u8; 64];
         loop {
@@ -331,6 +373,14 @@ impl Page {
                     continue;
                 }
                 changed = scene.changed() => changed?,
+                // The watcher's end takes the signals' branch away, not the page.
+                Ok(()) = signals.changed() => {
+                    let latest = Arc::clone(&signals.borrow_and_update());
+                    let told = serde_json::to_string(&*latest)?;
+                    let event = format!("event: {SIGNALS}\ndata: {told}\n\n");
+                    write(&mut stream, event.as_bytes()).await?;
+                    continue;
+                }
                 _ = heartbeat.tick() => {}
             }
             // Out of the watch first: encoding under its read lock holds the writer.
@@ -354,6 +404,19 @@ async fn read_head(stream: &mut BufReader<TcpStream>) -> Result<String> {
             return String::from_utf8(head).context("a request that isn't text");
         }
     }
+}
+
+/// Answer with `body`.
+async fn send(stream: &mut BufReader<TcpStream>, kind: &str, body: &[u8]) -> Result<()> {
+    let head = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n\
+         Connection: close\r\n{HEADERS}\r\n",
+        body.len()
+    );
+    write(stream, head.as_bytes()).await?;
+    write(stream, body).await?;
+    stream.shutdown().await?;
+    Ok(())
 }
 
 async fn reply(stream: &mut BufReader<TcpStream>, status: &str) -> Result<()> {
@@ -395,6 +458,81 @@ mod tests {
         ] {
             assert!(!request(host).is_local(47821), "{host}");
         }
+    }
+
+    #[test]
+    fn a_replay_starts_where_it_is_asked_to() {
+        let since = |target: &str| {
+            let head = format!("GET {target} HTTP/1.1\r\nHost: h\r\n\r\n");
+            let request = Request::parse(&head).expect("a request");
+            assert_eq!(request.path, DAY);
+            request.since()
+        };
+        assert_eq!(since("/day?since=1767323045000"), Some(1_767_323_045_000));
+        assert_eq!(since("/day?x=1&since=5"), Some(5));
+        assert_eq!(since("/day"), None);
+        assert_eq!(since("/day?since=yesterday"), None);
+    }
+
+    /// What `target` answers a page with these signals, till it is `enough` or its end.
+    async fn answered(target: &str, signals: Signals, enough: fn(&str) -> bool) -> String {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (_scenes, scene) = SceneSink::latest([1; MAX_FLOORS]);
+        let page = Page {
+            scene,
+            signals: watch::channel(Arc::new(signals)).1,
+            days: None,
+            machine: Arc::new(Machine::new("m", Os::here())),
+            port,
+        };
+        tokio::spawn(async move { page.answer(listener.accept().await.unwrap().0).await });
+        let mut tcp = TcpStream::connect((Ipv4Addr::LOCALHOST, port))
+            .await
+            .unwrap();
+        let ask = format!("GET {target} HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n");
+        tcp.write_all(ask.as_bytes()).await.unwrap();
+        let mut got = Vec::new();
+        while !enough(&String::from_utf8_lossy(&got)) {
+            let read = timeout(IO_TIMEOUT, tcp.read_buf(&mut got))
+                .await
+                .expect("in time");
+            if read.unwrap() == 0 {
+                break;
+            }
+        }
+        String::from_utf8(got).unwrap()
+    }
+
+    /// Each kind of event is whole, and only the signals' has a name.
+    #[tokio::test]
+    async fn the_page_is_told_the_signals_beside_the_scene() {
+        let mut told = Signals::default();
+        told.projects
+            .insert("app\n".into(), signals::Project::default());
+        let got = answered(EVENTS, told.clone(), |got| {
+            (got.split_once("event: ")).is_some_and(|(_, event)| event.contains("\n\n"))
+        })
+        .await;
+        let event = got
+            .split("\n\n")
+            .find(|event| event.starts_with("event: "))
+            .expect("one");
+        let (name, data) = event.split_once('\n').expect("two lines");
+        assert_eq!(name, "event: signals");
+        let data = data.strip_prefix("data: ").expect("data");
+        assert_eq!(serde_json::from_str::<Signals>(data).unwrap(), told);
+    }
+
+    #[tokio::test]
+    async fn a_replay_is_answered_as_json_with_the_pages_headers() {
+        let got = answered(DAY, Signals::default(), |_| false).await;
+        let (head, body) = got.split_once("\r\n\r\n").expect("a reply");
+        assert!(
+            head.contains("application/json") && head.contains("same-origin"),
+            "{head}"
+        );
+        assert_eq!(serde_json::from_str::<Day>(body).unwrap(), Day::default());
     }
 
     #[test]
