@@ -365,9 +365,9 @@ impl GlassWeather {
             })
     }
 
-    /// This weather on `view`'s glass: the veil, then the marks over it, so
-    /// rain still reads through the murk.
-    pub(crate) fn paint(&self, view: &mut WindowView) {
+    /// Its veil over `view`'s glass, under what [falls](Self::fall), so rain
+    /// still reads through the murk.
+    pub(crate) fn veil(&self, view: &mut WindowView) {
         // A clear pane takes no veil, so it skips the pass.
         if self.veil.as_solid() != Some(None) {
             view.paint(|cell, c| {
@@ -376,8 +376,27 @@ impl GlassWeather {
                     .map_or(c, |(v, a)| crate::composite::blend_rgb(c, v, a))
             });
         }
-        for m in self.marks(view.idx(), view.glass_size(), view.d()) {
-            view.paint_glass_at((m.x, m.y), |cell, under| m.over(under, cell.at));
+    }
+
+    /// What falls, on `view`'s glass.
+    pub(crate) fn fall(&self, view: &mut WindowView) {
+        self.falls(view.idx(), view.glass_size(), view.d(), |at, over| {
+            view.paint_glass_at(at, |cell, under| over(under, cell.at));
+        });
+    }
+
+    /// What falls on the glass of the window `idx`th in the run, `glass` units
+    /// big, on a grid `d` cells to the unit: each cell of it from the glass's
+    /// top-left, and its colour over what is there at a cell of the grid.
+    pub(crate) fn falls(
+        &self,
+        idx: u16,
+        glass: Size,
+        d: Density,
+        mut cell: impl FnMut((u16, u16), &dyn Fn(Rgb, (u16, u16)) -> Rgb),
+    ) {
+        for m in self.marks(idx, glass, d) {
+            cell((m.x, m.y), &|under, at| m.over(under, at));
         }
     }
 
@@ -785,7 +804,8 @@ mod tests {
         );
         for d in [1, 4] {
             let mut view = WindowView::new(bay, rows.clone(), test_density(d), |_| BARE);
-            weather.paint(&mut view);
+            weather.veil(&mut view);
+            weather.fall(&mut view);
             let mut took = [0; 2];
             for (at, c) in view.cells() {
                 let takes = veil.takes_to(at.0, at.1);

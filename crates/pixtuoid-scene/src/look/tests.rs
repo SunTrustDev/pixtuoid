@@ -836,6 +836,7 @@ fn a_new_pack_or_theme_empties_the_office_caches() {
                 span: 0..w,
                 band_h: 32,
                 bays: crate::layout::window_slots(0..w).collect(),
+                open: false,
             },
             crate::sprite::format::Density::ONE,
             crate::glass_weather::GlassWeather::of(&moment),

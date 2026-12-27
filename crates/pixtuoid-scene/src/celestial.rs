@@ -291,6 +291,8 @@ pub(crate) struct SkyView {
     /// The columns, in units, the wall's bays span, which a burst's heart is
     /// a share of: a burst opens where a window shows it.
     bays: std::ops::Range<u16>,
+    /// The wall's [`open`](crate::outside::Wall::open).
+    open: bool,
     stars: bool,
     beat: crate::anim::Beat,
     sky: Bands,
@@ -325,6 +327,7 @@ impl SkyView {
             disc,
             bursts: outlook.sky().bursts(),
             bays: wall.bays_span(),
+            open: wall.open,
             stars: look.star_strength > 0.0,
             beat: outlook.beat(),
             sky,
@@ -346,18 +349,20 @@ impl SkyView {
         d: Density,
         front: impl Fn(crate::outside::Cell) -> Option<Rgb>,
     ) -> WindowView {
-        let pane = self.pane(
-            bay.x,
-            bay.w,
-            glass_rows(rows.end.saturating_sub(rows.start)),
-            d,
-        );
-        WindowView::new(bay, rows, d, |cell| {
+        let h = rows.end.saturating_sub(rows.start);
+        let glass_h = if self.open { h } else { glass_rows(h) };
+        let pane = self.pane(bay.x, bay.w, glass_h, d);
+        let base = |cell: crate::outside::Cell| {
             front(cell).unwrap_or_else(|| {
                 let open = pane.colour(cell.at, cell.glass_offset.1);
                 self.blaze.map_or(open, |b| b.over(open))
             })
-        })
+        };
+        if self.open {
+            WindowView::open(bay, rows, d, base)
+        } else {
+            WindowView::new(bay, rows, d, base)
+        }
     }
 
     /// The colour and strength of the burst whose spark, trail or heart
@@ -403,7 +408,7 @@ impl SkyView {
     fn pane(&self, x: u16, w: u16, glass_h: u16, d: Density) -> PaneSky<'_> {
         PaneSky {
             view: self,
-            hosts_disc: self.disc.is_some_and(|d| d.hosted_by(x, w)),
+            hosts_disc: self.disc.is_some_and(|d| self.open || d.hosted_by(x, w)),
             glass_h,
             clear_rows: crate::skyline::clear_sky_rows(glass_h),
             d,
@@ -615,6 +620,7 @@ mod tests {
             span: 0..160,
             band_h: 40,
             bays: Vec::new(),
+            open: false,
         };
         SkyView::of(&moment.outlook(theme), &wall, theme)
     }
@@ -653,6 +659,7 @@ mod tests {
                 },
                 bay,
             ],
+            open: false,
         };
         let bays = wall.bays_span();
         let share = (heart.0 - f32::from(bays.start)) / f32::from(bays.end - bays.start);

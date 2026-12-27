@@ -1041,6 +1041,23 @@ impl Clouds {
         }
     }
 
+    /// Draw one of the masses `sky` needs and `cache` lacks, over `size` as
+    /// [`of`](Self::of) takes it: whether one was missing. A painter that
+    /// takes several frames over one sky calls it a frame until none is.
+    pub(crate) fn draw_missing(
+        sky: &Sky,
+        size: (u16, u16),
+        d: Density,
+        cache: &mut CloudCache,
+    ) -> bool {
+        let (clouds, planned) = Self::plan(sky, 0.0, size, d);
+        let missing = planned.into_iter().find(|(_, key)| !cache.holds(*key));
+        if let Some((mass, key)) = &missing {
+            cache.get_or_draw(*key, || clouds.draw(mass, f32::from(size.1)));
+        }
+        missing.is_some()
+    }
+
     /// Mass `m`'s bands over glass `glass_h` tall on its grid, in its own
     /// undrifted frame, closed: a notch narrower than [`CLOSE`] fills.
     fn draw(&self, m: &Mass, glass_h: f32) -> MassRaster {
@@ -1882,6 +1899,7 @@ mod tests {
             span: 0..crate::layout::WINDOW_W * 3,
             band_h: 32,
             bays: Vec::new(),
+            open: false,
         };
         let (run, glass_h) = wall().glass();
         for motion in [Motion::Full, Motion::Calm] {

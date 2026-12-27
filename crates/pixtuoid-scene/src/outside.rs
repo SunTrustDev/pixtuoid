@@ -48,6 +48,33 @@ impl WindowView {
         bay: WindowBay,
         rows: Range<u16>,
         d: Density,
+        base: impl FnMut(Cell) -> Rgb,
+    ) -> Self {
+        let glass_box = bay.glass_box(rows.clone());
+        Self::framed(bay, (rows, d), (glass_box, window_frame), base)
+    }
+
+    /// `bay`'s stretch of an [open](Wall::open) wall over `rows`: glass to
+    /// its edges, each cell in `base`.
+    pub(crate) fn open(
+        bay: WindowBay,
+        rows: Range<u16>,
+        d: Density,
+        base: impl FnMut(Cell) -> Rgb,
+    ) -> Self {
+        let glass_box = Bounds {
+            x: bay.x,
+            y: rows.start,
+            width: bay.w,
+            height: rows.end.saturating_sub(rows.start),
+        };
+        Self::framed(bay, (rows, d), (glass_box, |_, _, _| false), base)
+    }
+
+    fn framed(
+        bay: WindowBay,
+        (rows, d): (Range<u16>, Density),
+        (glass_box, frame): (Bounds, impl Fn(u16, u16, Size) -> bool),
         mut base: impl FnMut(Cell) -> Rgb,
     ) -> Self {
         let h = rows.end.saturating_sub(rows.start);
@@ -55,7 +82,7 @@ impl WindowView {
             bay,
             top: rows.start,
             h,
-            glass_box: bay.glass_box(rows),
+            glass_box,
             d,
             px: Vec::new(),
         };
@@ -67,7 +94,7 @@ impl WindowView {
             for sy in 0..d {
                 let ay = uy * d + sy;
                 for ux in 0..bay.w {
-                    let joinery = window_frame(ux, uy, size);
+                    let joinery = frame(ux, uy, size);
                     for sx in 0..d {
                         let ax = ux * d + sx;
                         px.push((!joinery).then(|| base(origin.cell(ax, ay))));
@@ -235,6 +262,9 @@ pub(crate) struct Wall {
     pub(crate) span: Range<u16>,
     pub(crate) band_h: u16,
     pub(crate) bays: Vec<WindowBay>,
+    /// Whether it is no wall but the open air: its bays show the outside
+    /// edge to edge, with no joinery before it.
+    pub(crate) open: bool,
 }
 
 impl Wall {
@@ -244,6 +274,7 @@ impl Wall {
             span: layout.wall_span(),
             band_h: layout.wall_band_h(),
             bays: layout.window_bays().collect(),
+            open: false,
         }
     }
 
@@ -251,10 +282,28 @@ impl Wall {
     /// the run the clouds are drawn across.
     pub(crate) fn glass(&self) -> (Range<u16>, u16) {
         let rows = window_rows(self.band_h);
+        let h = rows.end - rows.start;
         (
             window_run(self.span.clone()),
-            crate::layout::glass_rows(rows.end - rows.start),
+            if self.open {
+                h
+            } else {
+                crate::layout::glass_rows(h)
+            },
         )
+    }
+
+    /// What its clouds are drawn over, in units: the run of its glass and the
+    /// rows they stand in from the top, all a window's but only the
+    /// [upper](OPEN_DECK_H) ones of an open sky.
+    pub(crate) fn deck(&self) -> (u16, u16) {
+        let (run, glass_h) = self.glass();
+        let rows = if self.open {
+            glass_h.min(OPEN_DECK_H)
+        } else {
+            glass_h
+        };
+        (run.end - run.start, rows)
     }
 
     /// The columns, in units, its bays span, frames included: unlike
@@ -266,6 +315,11 @@ impl Wall {
         }
     }
 }
+
+/// The rows of an open sky its clouds stand in, in units: their bases hang by
+/// a share of it, and a storm's tower stretched past a window's height is a
+/// smear.
+const OPEN_DECK_H: u16 = 40;
 
 /// The outside's state across frames, for one pack in one theme (the
 /// [`OfficeRaster`](crate::look::OfficeRaster) that holds it empties it for
@@ -315,6 +369,14 @@ impl OutsideKey {
             weather,
         }
     }
+
+    pub(crate) fn sky(&self) -> &crate::sky::Sky {
+        &self.sky
+    }
+
+    pub(crate) fn wall(&self) -> &Wall {
+        &self.wall
+    }
 }
 
 impl OutsideCache {
@@ -330,8 +392,7 @@ impl OutsideCache {
         weather: GlassWeather,
     ) -> Views {
         let drawn = OutsideKey::of(moment, wall, density, weather);
-        let (run, glass_h) = drawn.wall.glass();
-        let glass = (run.end - run.start, glass_h);
+        let glass = drawn.wall.deck();
         if let Some(last) = &self.last
             && last.key == drawn
         {
@@ -411,13 +472,7 @@ impl Outside {
             .collect();
         Self {
             sky: SkyView::of(&outlook, wall, theme),
-            clouds: crate::clouds::Clouds::of(
-                &outlook,
-                (run.end - run.start, glass_h),
-                density,
-                &panes,
-                clouds,
-            ),
+            clouds: crate::clouds::Clouds::of(&outlook, wall.deck(), density, &panes, clouds),
             city: CityStrip::draw(
                 pack,
                 (run.end - run.start, glass_h),
@@ -444,10 +499,18 @@ impl Outside {
     /// What `bay`'s glass shows: each part of the outside, back to front, in
     /// the one order every painter draws it in.
     fn through(&self, bay: WindowBay) -> WindowView {
+        let mut view = self.dry(bay);
+        self.weather.fall(&mut view);
+        view
+    }
+
+    /// [`through`](Self::through) without what falls: all of it that keeps
+    /// from one beat to the next.
+    pub(crate) fn dry(&self, bay: WindowBay) -> WindowView {
         let front = self.city.front(self.run_x0, self.d);
         let mut view = self.sky.window(bay, self.rows.clone(), self.d, &front);
         self.clouds.paint(&mut view, self.run_x0, &front);
-        self.weather.paint(&mut view);
+        self.weather.veil(&mut view);
         view
     }
 }
@@ -710,6 +773,7 @@ pub(crate) mod tests {
                         span: 0..f.wall.0,
                         band_h: f.wall.1,
                         bays: slots(f.wall.0),
+                        open: false,
                     },
                     f.d,
                     f.weather,
@@ -859,6 +923,7 @@ pub(crate) mod tests {
                     span: 0..f.wall.0,
                     band_h: f.wall.1,
                     bays: slots(f.wall.0),
+                    open: false,
                 },
                 f.d,
                 f.weather,
@@ -922,6 +987,7 @@ pub(crate) mod tests {
                     span: 0..crate::layout::WINDOW_W * 3,
                     band_h: 32,
                     bays: slots(crate::layout::WINDOW_W * 3),
+                    open: false,
                 },
                 Density::ONE,
                 GlassWeather::of(&moment),
@@ -980,6 +1046,7 @@ pub(crate) mod tests {
                             span: 0..wall.0,
                             band_h: wall.1,
                             bays: bays.clone(),
+                            open: false,
                         },
                         d, // a clear pane's glass: no veil or rain over the bolt
                         GlassWeather::of(&at(Weather::Clear)),
