@@ -13,6 +13,8 @@
 mod audio;
 #[cfg(feature = "live")]
 mod live;
+#[cfg(feature = "live")]
+mod pick;
 mod script;
 
 use std::time::{Duration, SystemTime};

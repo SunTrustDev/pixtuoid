@@ -1,9 +1,18 @@
 // The live office as a video for one TV: drawn and encoded here only while it watches.
 //   bun tv.ts <address to listen on> <port> <allowed address>...
+// Its remote picks agents, with arrows or a pointer: OK opens one's card, OK
+// again their terminal on this PC, Back undoes. Left alone, it tours the floors.
 // It needs `pixtuoid web` running, scripts/build-web-app.sh built, and ffmpeg
 // with NVENC. It shows session names to the addresses it allows, and nobody else.
+import { constants, setPriority } from "node:os";
 const [bind, port, ...allowed] = Bun.argv.slice(2);
+// A little work, but on time: under a build that fills the CPU the picture
+// stopped for seconds, more so as a scheduled task, which starts below normal.
+const SOON = constants.priority.PRIORITY_ABOVE_NORMAL;
+setPriority(SOON);
 const FPS = 30, WIDTH = 1920, HEIGHT = 1080, FRAMINGS = [70, 90, 115, 135];
+/** Where `pixtuoid web` answers. */
+const OFFICE = process.env.PIXTUOID_URL ?? "http://127.0.0.1:47821";
 const dist = `${import.meta.dir}/../../crates/pixtuoid/src/web/dist`;
 const { initSync, LiveOffice } = await import(`${dist}/pixtuoid_web.js`);
 const { memory } = initSync({ module: await Bun.file(`${dist}/pixtuoid_web_bg.wasm`).arrayBuffer() });
@@ -11,13 +20,15 @@ const office = new LiveOffice();
 office.set_large_names(true);
 /** What ends the stream each screen watches, by address. */
 const streams = new Map<string, () => void>();
-let zoom = 1, viewers = 0, cost = 0, frames = 0;
+let zoom = 1, unit = 1, viewers = 0, cost = 0, frames = 0;
 let handled = 0;
 
 async function follow() {
+  let lost = false;
   for (;;) {
     try {
-      const reply = await fetch("http://127.0.0.1:47821/events");
+      const reply = await fetch(`${OFFICE}/events`);
+      lost = false;
       let rest = "";
       const text = new TextDecoder();
       for await (const chunk of reply.body!) {
@@ -29,7 +40,10 @@ async function follow() {
           office.set_offline(false);
         }
       }
-    } catch (error) { console.log(`office: ${error}`); }
+    } catch (error) {
+      if (!lost) console.log(`office: ${error}`);
+      lost = true;
+    }
     office.set_offline(true);
     await Bun.sleep(2000);
   }
@@ -40,6 +54,7 @@ void follow();
 let leave = 0;
 function tour(now: number) {
   if (now < leave) return;
+  office.let_go();
   const floors: { floor: number; projects: { waiting: number }[] }[] = JSON.parse(office.directory());
   if (floors.length === 0) return;
   const at = floors.findIndex((row) => row.floor === office.floor());
@@ -48,26 +63,83 @@ function tour(now: number) {
   leave = now + (next.projects.some((p) => p.waiting > 0) ? 30_000 : 14_000);
 }
 
-function press(key: string) {
-  const step = { ArrowUp: 1, ArrowDown: -1 }[key];
-  const floor = office.floor() + (step ?? 0);
-  if (step && floor >= 0 && floor < office.floors()) office.go_to(floor, Date.now());
-  const near = zoom + ({ ArrowRight: -1, ArrowLeft: 1 }[key] ?? 0);
+/** How long the office stays where the remote left it before the tour goes on. */
+const HELD = 60_000;
+const ARROWS: Record<string, [number, number]> = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
+
+function ride(by: number) {
+  const floor = office.floor() + by;
+  if (by && floor >= 0 && floor < office.floors()) office.go_to(floor, Date.now());
+}
+
+/** Whether the key did something: an unused Back is the browser's. */
+function press(key: string): boolean {
+  leave = Date.now() + HELD;
+  const way = ARROWS[key];
+  if (way) {
+    if (!office.steer(...way)) ride(-way[1]);
+    return true;
+  }
+  if (key === "Enter") {
+    if (!office.picked()) office.steer(0, 0);
+    else if (office.card_open()) void openOnPc();
+    else office.open_card(true);
+    return true;
+  }
+  if (key === "Back") {
+    const used = !!office.picked();
+    if (office.card_open()) office.open_card(false);
+    else { office.let_go(); leave = Date.now() + 8000; }
+    return used;
+  }
+  const near = zoom + ({ PageUp: -1, PageDown: 1 }[key] ?? 0);
   if (FRAMINGS[near] && near !== zoom) { zoom = near; for (const stop of [...streams.values()]) stop(); }
-  leave = Date.now() + 60_000;
+  return false;
+}
+
+/** The pointer at `(x, y)` of the video. */
+function point(x: number, y: number, click: boolean) {
+  const at = [Math.floor(x / unit), Math.floor(y / unit)] as const;
+  if (!click) {
+    // An open card stays on its agent under a passing pointer.
+    if (!office.card_open() && office.pick_at(...at)) leave = Date.now() + HELD;
+    return;
+  }
+  leave = Date.now() + HELD;
+  if (office.card_open() && office.card_at(...at)) return void openOnPc();
+  const before = office.card_open() ? office.picked() : undefined;
+  if (office.pick_at(...at)) {
+    if (before && office.picked() === before) void openOnPc();
+    else office.open_card(true);
+    return;
+  }
+  const lift = office.lift_at(...at);
+  if (lift) ride(lift);
+  else if (office.card_open()) office.open_card(false);
+  else office.let_go();
+}
+
+async function openOnPc() {
+  const agent = office.picked();
+  const say = (note: string) => { if (office.picked() === agent) office.say(note, Date.now() + 5000); };
+  say("Opening on the PC\u2026");
+  const reply = await fetch(`${OFFICE}/focus/${agent}`, { method: "POST", headers: { "X-Pixtuoid": "1" } }).catch(() => null);
+  say(reply?.status === 204 ? "Opened on the PC" : reply?.status === 404 ? "No terminal for this agent" : "The office is not answering");
 }
 
 function video(screen: string, signal: AbortSignal) {
   // A reloaded page asks anew before its old request is seen to end.
   streams.get(screen)?.();
-  const [w = 0, h = 0, unit = 0] = office.fit(WIDTH, HEIGHT, FRAMINGS[zoom]!);
+  const [w = 0, h = 0, side = 1] = office.fit(WIDTH, HEIGHT, FRAMINGS[zoom]!);
+  unit = side;
   const scale = office.scale(), size = `${w * scale}x${h * scale}`;
   console.log(`watching: ${w}x${h} units, drawn at ${size}, ${unit} TV pixels a unit`);
   const ffmpeg = Bun.spawn(["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", size, "-r", String(FPS), "-i", "-",
     "-vf", `scale=${w * unit}:${h * unit}:flags=neighbor,crop=${WIDTH}:${HEIGHT}:0:0,format=yuv420p`,
     "-c:v", "h264_nvenc", "-preset", "p4", "-tune", "ll", "-profile:v", "high", "-level", "4.1", "-rc", "vbr", "-cq", "21", "-b:v", "0", "-maxrate", "12M", "-bufsize", "12M", "-g", String(FPS * 2), "-bf", "0",
-    "-f", "mp4", "-movflags", "empty_moov+default_base_moof+frag_keyframe", "-frag_duration", "100000", "-flush_packets", "1", "-"],
+    "-f", "mp4", "-movflags", "empty_moov+default_base_moof+frag_keyframe", "-frag_duration", "33000", "-flush_packets", "1", "-"],
     { stdin: "pipe", stdout: "pipe", stderr: "inherit", windowsHide: true });
+  setPriority(ffmpeg.pid, SOON);
   viewers++;
   let live = true;
   const began = performance.now();
@@ -110,15 +182,35 @@ function video(screen: string, signal: AbortSignal) {
 const page = `<!doctype html><html lang="it"><meta charset="utf-8"><title>Ufficio</title>
 <style>html,body{margin:0;height:100%;background:#000;overflow:hidden}video{width:100vw;height:100vh;object-fit:contain;display:block}
 #tip{position:fixed;left:50%;bottom:6vh;transform:translateX(-50%);padding:1.6vh 2.4vw;border-radius:1.4vh;background:#000b;color:#fff;font:600 3.4vh system-ui,sans-serif;transition:opacity .6s}</style>
-<video id="v" muted autoplay playsinline></video><div id="tip">Premi OK per lo schermo intero</div>
+<video id="v" muted autoplay playsinline></video><div id="tip">Premi OK, poi scegli un agente</div>
 <script>
 const v = document.getElementById("v"), tip = document.getElementById("tip"), errors = [];
 addEventListener("error", (e) => errors.push(String(e.message)));
 setTimeout(() => (tip.style.opacity = 0), 12000);
 const full = () => { tip.style.opacity = 0; if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch((e) => errors.push(String(e))); void v.play(); };
-addEventListener("click", full);
-let key;
-addEventListener("keydown", (e) => { key = e.key + "/" + e.keyCode; if (e.key === "Enter") return full(); if (e.key.startsWith("Arrow")) { e.preventDefault(); fetch("/key", { method: "POST", body: e.key }); } });
+const post = (path, body) => fetch(path, { method: "POST", body });
+// Where on the video, which keeps its shape in the window, a pointer is.
+const point = (e, click) => {
+  const s = Math.min(innerWidth / 1920, innerHeight / 1080), x = (e.clientX - (innerWidth - 1920 * s) / 2) / s, y = (e.clientY - (innerHeight - 1080 * s) / 2) / s;
+  if (x >= 0 && y >= 0 && x < 1920 && y < 1080) void post("/point", JSON.stringify({ x, y, click })).catch(() => {});
+};
+let moved = 0, key;
+addEventListener("pointermove", (e) => { if (performance.now() - moved > 80) { moved = performance.now(); key = "move " + e.clientX + "," + e.clientY; point(e, false); } });
+addEventListener("click", (e) => { key = "click " + e.clientX + "," + e.clientY; full(); point(e, true); });
+// The TV's own Back goes back a page: one of these is there to be gone back
+// from, and comes again while Back has something to undo here.
+history.pushState(1, "");
+const back = async () => { const used = await (await post("/key", "Back")).text() === "true"; if (used) history.pushState(1, ""); else history.back(); };
+addEventListener("popstate", () => { key = "back"; void back(); });
+addEventListener("keydown", (e) => {
+  key = e.key + "/" + e.keyCode;
+  if (e.key === "Enter") full();
+  if (e.keyCode === 10009 || e.key === "Escape") { e.preventDefault(); return void post("/key", "Back"); }
+  if (/^(Enter|Arrow|Page)/.test(e.key)) { e.preventDefault(); void post("/key", e.key); }
+});
+// How far behind the live end it plays, in seconds: closer until it stalls.
+let target = 0.2, stalls = 0;
+v.addEventListener("waiting", () => { if (v.currentTime > 1) { stalls++; target = Math.min(0.8, target + 0.1); } });
 async function play() {
   const media = new MediaSource();
   v.src = URL.createObjectURL(media);
@@ -133,7 +225,10 @@ async function play() {
     const wait = settled(); buffer.appendBuffer(value); await wait;
     if (!buffer.buffered.length) continue;
     const end = buffer.buffered.end(buffer.buffered.length - 1), start = buffer.buffered.start(0);
-    if (end - v.currentTime > 2) v.currentTime = end - 0.5;
+    const behind = end - v.currentTime;
+    if (behind > 2) v.currentTime = end - target;
+    else if (behind > target + 0.15) v.playbackRate = 1.1;
+    else if (behind <= target) v.playbackRate = 1;
     if (v.currentTime - start > 20) { const w = settled(); buffer.remove(start, v.currentTime - 8); await w; }
   }
 }
@@ -141,7 +236,7 @@ async function play() {
 let last = { t: performance.now(), n: 0, d: 0 };
 setInterval(() => {
   const q = v.getVideoPlaybackQuality(), t = performance.now(), b = v.buffered;
-  fetch("/report", { method: "POST", body: JSON.stringify({ page: [innerWidth, innerHeight], full: !!document.fullscreenElement, video: [v.videoWidth, v.videoHeight], fps: +((q.totalVideoFrames - last.n) / (t - last.t) * 1000).toFixed(1), dropped: q.droppedVideoFrames - last.d, behind: b.length ? +(b.end(b.length - 1) - v.currentTime).toFixed(2) : null, paused: v.paused, key, errors: errors.splice(0) }) }).catch(() => {});
+  fetch("/report", { method: "POST", body: JSON.stringify({ page: [innerWidth, innerHeight], full: !!document.fullscreenElement, video: [v.videoWidth, v.videoHeight], fps: +((q.totalVideoFrames - last.n) / (t - last.t) * 1000).toFixed(1), dropped: q.droppedVideoFrames - last.d, behind: b.length ? +(b.end(b.length - 1) - v.currentTime).toFixed(2) : null, paused: v.paused, stalls, target: +target.toFixed(1), rate: v.playbackRate, key, errors: errors.splice(0) }) }).catch(() => {});
   last = { t, n: q.totalVideoFrames, d: q.droppedVideoFrames };
 }, 5000);
 let version;
@@ -155,12 +250,20 @@ const server = Bun.serve({
     const screen = server.requestIP(request)?.address ?? "";
     if (!allowed.includes(screen)) return new Response(null, { status: 403 });
     const { pathname } = new URL(request.url), post = request.method === "POST";
+    // Another site open on an allowed machine may not press for it.
+    if (post && request.headers.get("origin") !== server.url.origin) return new Response(null, { status: 403 });
     if (post && pathname === "/report") {
       console.log(`${new Date().toLocaleTimeString("it")} ${await request.text()} | PC ${frames ? (cost / frames).toFixed(1) : "-"} ms a frame, ${((cost / Math.max(1, performance.now() - handled)) * 100).toFixed(0)}% of a core, ${viewers} watching, floor ${office.floor() + 1}/${office.floors()}`);
       cost = frames = 0; handled = performance.now();
       return new Response(null, { status: 204 });
     }
-    if (post && pathname === "/key") { press((await request.text()).slice(0, 20)); return new Response(null, { status: 204 }); }
+    if (post && pathname === "/key") return new Response(String(press((await request.text()).slice(0, 20))));
+    if (post && pathname === "/point") {
+      const { x, y, click } = await request.json() as { x: number; y: number; click: boolean };
+      if (!(x >= 0 && x < WIDTH && y >= 0 && y < HEIGHT)) return new Response(null, { status: 400 });
+      point(x, y, click === true);
+      return new Response(null, { status: 204 });
+    }
     if (request.method !== "GET") return new Response(null, { status: 405 });
     if (pathname === "/") return new Response(page, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
     if (pathname === "/version") return new Response(version);

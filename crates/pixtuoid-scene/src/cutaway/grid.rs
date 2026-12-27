@@ -110,6 +110,43 @@ pub fn paint_grid(
     pack: &OfficeArt,
     ink: GridInk,
 ) {
+    paint_cells(canvas, grid, (at, cell), pack, (ink, Face::Small));
+}
+
+/// [`paint_grid`] in the face a [large](crate::look::WorldText::BakedLarge)
+/// look writes, for a card read from across a room: its cells are
+/// [`large_cell`] big.
+pub fn paint_large_grid(
+    canvas: &mut impl Canvas,
+    grid: &CellGrid,
+    at: (i32, i32),
+    pack: &OfficeArt,
+    ink: GridInk,
+) {
+    paint_cells(canvas, grid, (at, large_cell()), pack, (ink, Face::Large));
+}
+
+/// The cell [`paint_large_grid`] draws in.
+pub fn large_cell() -> CellPx {
+    glyph_cell(crate::badge::LARGE_ZOOM)
+}
+
+/// The face a grid's glyphs come from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Face {
+    /// The badges', scaled to the cell.
+    Small,
+    /// The large look's, bold as it is; what it lacks, the small one doubled.
+    Large,
+}
+
+fn paint_cells(
+    canvas: &mut impl Canvas,
+    grid: &CellGrid,
+    (at, cell): ((i32, i32), CellPx),
+    pack: &OfficeArt,
+    (ink, face): (GridInk, Face),
+) {
     let (cw, ch) = (i32::from(cell.w), i32::from(cell.h));
     if let Some(factor) = ink.shadow {
         let (w, h) = (i32::from(grid.width()) * cw, i32::from(grid.height()) * ch);
@@ -139,6 +176,12 @@ pub fn paint_grid(
         }
     }
     for (c, (x, y)) in cells() {
+        if face == Face::Large
+            && let Some(rows) = text::large_glyph(&c.symbol)
+        {
+            paint_ink(canvas, &rows, (x, y), 1, c.fg.unwrap_or(ink.text));
+            continue;
+        }
         let strikes: &[i32] = if c.bold { &[0, 1] } else { &[0] };
         if let Some(halo) = ink.halo {
             for &dx in strikes {
@@ -214,21 +257,27 @@ fn paint_cell_glyph(
     for (rows, n) in glyphs {
         let span = cw * i32::from(n);
         let x0 = left + (span - i32::from(ADVANCE * n) * s) / 2;
-        for (dy, mut bits) in (0i32..).zip(rows) {
-            let mut dx = 0;
-            while bits != 0 {
-                if bits & LEFTMOST_PIXEL != 0 {
-                    for py in 0..s {
-                        for px in 0..s {
-                            canvas.set(x0 + dx * s + px, top + dy * s + py, ink);
-                        }
+        paint_ink(canvas, &rows, (x0, top), s, ink);
+        left += span;
+    }
+}
+
+/// The rows of ink `rows` from `at`, each pixel `s` square.
+fn paint_ink(canvas: &mut impl Canvas, rows: &[u8], at: (i32, i32), s: i32, ink: Rgb) {
+    for (dy, &row) in (0i32..).zip(rows) {
+        let mut bits = row;
+        let mut dx = 0;
+        while bits != 0 {
+            if bits & LEFTMOST_PIXEL != 0 {
+                for py in 0..s {
+                    for px in 0..s {
+                        canvas.set(at.0 + dx * s + px, at.1 + dy * s + py, ink);
                     }
                 }
-                bits <<= 1;
-                dx += 1;
             }
+            bits <<= 1;
+            dx += 1;
         }
-        left += span;
     }
 }
 

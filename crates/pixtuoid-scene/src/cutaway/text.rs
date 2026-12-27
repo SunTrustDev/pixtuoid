@@ -293,6 +293,19 @@ fn paint_rows(
     }
 }
 
+/// The large face's glyph for a cell showing `symbol`: an icon's own, or a
+/// lone character's.
+pub(crate) fn large_glyph(symbol: &str) -> Option<[u8; LARGE_H]> {
+    let icon = <crate::display::Icon as strum::VariantArray>::VARIANTS
+        .iter()
+        .find(|i| i.terminal() == symbol);
+    icon.and_then(|&i| large_icon(i)).or_else(|| {
+        let mut chars = symbol.chars();
+        let lone = chars.next().filter(|_| chars.next().is_none())?;
+        drawn(TERMINUS, lone)
+    })
+}
+
 /// The large face's own `icon`, for those a large look writes: the pack's
 /// four-pixel art, doubled, loses its shape.
 fn large_icon(icon: crate::display::Icon) -> Option<[u8; LARGE_H]> {

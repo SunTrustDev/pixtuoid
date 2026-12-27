@@ -3,6 +3,7 @@
 //! tooltips and pets included.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde::Serialize;
@@ -17,12 +18,14 @@ use pixtuoid_scene::floor::{Conditions, FloorInputs, OfficeSession, PetInputs};
 use pixtuoid_scene::hit::{HitAction, SceneHit};
 use pixtuoid_scene::layout::{Bounds, Size, Viewport};
 use pixtuoid_scene::look::{Dim, LookKind, RenderInputs, WorldText};
-use pixtuoid_scene::pack::{PackError, load_bundled_pack};
+use pixtuoid_scene::pack::{OfficeArt, PackError, load_bundled_pack};
 use pixtuoid_scene::pet::{Pet, PetKind};
 use pixtuoid_scene::render_scale::PixelFit;
 use pixtuoid_scene::screen::{Screen, ScreenClock};
 use pixtuoid_scene::sky::WeatherPolicy;
 use pixtuoid_scene::theme::{ALL_THEMES, NORMAL, Theme, theme_by_name};
+
+use crate::pick::{Pick, Rgba};
 
 /// The live office, one per page.
 #[wasm_bindgen]
@@ -43,6 +46,9 @@ pub struct LiveOffice {
     /// The units the desks were last laid out for.
     caps_units: Option<(u16, u16)>,
     screen: Screen<(u16, u16), ()>,
+    pack: Arc<OfficeArt>,
+    /// The agent a remote control has picked.
+    pick: Pick,
 }
 
 #[wasm_bindgen]
@@ -162,6 +168,23 @@ impl LiveOffice {
             return false;
         }
         super::expand_rgba(&mut self.rgba, picture.pixels());
+        if let Some(hits) = picture.hits() {
+            self.pick.follow(hits);
+            let card = (self.pick.agent().filter(|_| self.pick.card_open()))
+                .and_then(|id| pixtuoid_scene::tooltip::agent(scene, id, now))
+                .map(|tip| tip.card(self.theme));
+            let mut canvas = Rgba {
+                px: &mut self.rgba,
+                w: px.0,
+            };
+            self.pick.paint(
+                &mut canvas,
+                (px.0, px.1, scale.get()),
+                hits,
+                card,
+                (self.theme, &self.pack, now_ms),
+            );
+        }
         self.screen.landed();
         true
     }
@@ -241,6 +264,69 @@ impl LiveOffice {
         }
     }
 
+    /// Move a remote control's pick `(dx, dy)`'s way, or start picking.
+    /// Whether it took the press: false when nobody on the floor is that way.
+    pub fn steer(&mut self, dx: i32, dy: i32) -> bool {
+        let Some(hits) = self.screen.shown().and_then(|shown| shown.hits()) else {
+            // Between floors: whoever the slide lands by is picked then.
+            return true;
+        };
+        self.pick.steer((dx, dy), hits, self.remote.scene())
+    }
+
+    /// Pick the agent whose figure or name is at unit `(x, y)`; whether there
+    /// is one.
+    pub fn pick_at(&mut self, x: u16, y: u16) -> bool {
+        let hits = self.screen.shown().and_then(|shown| shown.hits());
+        hits.is_some_and(|hits| self.pick.choose((x, y), hits))
+    }
+
+    /// The picked agent, as [`agent_at`](Self::agent_at) names one.
+    pub fn picked(&self) -> Option<String> {
+        self.pick.agent().map(|id| id.raw().to_string())
+    }
+
+    /// Open or close the picked agent's card.
+    pub fn open_card(&mut self, open: bool) {
+        self.pick.open_card(open);
+    }
+
+    /// Whether the picked agent's card is open.
+    pub fn card_open(&self) -> bool {
+        self.pick.card_open()
+    }
+
+    /// Whether the open card covers unit `(x, y)`.
+    pub fn card_at(&self, x: u16, y: u16) -> bool {
+        self.pick.card_at((x, y), self.fit.scale().get())
+    }
+
+    /// Say `note` at the card's foot until `until_ms`.
+    pub fn say(&mut self, note: String, until_ms: f64) {
+        self.pick.say(note, until_ms);
+    }
+
+    /// Stop picking.
+    pub fn let_go(&mut self) {
+        self.pick.let_go();
+    }
+
+    /// Which way the elevator's sign at unit `(x, y)` goes: 1 up, by its left
+    /// arrow, -1 down, by its right; 0 off the elevator.
+    pub fn lift_at(&self, x: u16, y: u16) -> i32 {
+        let Some(hits) = self.screen.shown().and_then(|shown| shown.hits()) else {
+            return 0;
+        };
+        let (door, w) = (hits.layout().door, pixtuoid_scene::layout::ELEVATOR_W);
+        if !(door.x..door.x + w).contains(&x) || !(door.y..door.y + w).contains(&y) {
+            0
+        } else if x < door.x + w / 2 {
+            1
+        } else {
+            -1
+        }
+    }
+
     /// Do what a click at unit `(x, y)` does by itself; the page to open, for
     /// one that opens one. An agent's is [`agent_at`](Self::agent_at)'s.
     pub fn click(&mut self, x: u16, y: u16, now_ms: f64) -> Option<String> {
@@ -261,12 +347,12 @@ impl LiveOffice {
     fn on_screen(clock: ScreenClock) -> Result<Self, PackError> {
         #[cfg(target_arch = "wasm32")]
         pixtuoid_scene::localclock::read_viewer_offset_with(super::page_offset);
-        let pack = std::sync::Arc::new(load_bundled_pack()?);
+        let pack = Arc::new(load_bundled_pack()?);
         let density = pack.max_density_variant();
         Ok(Self {
             // Desks come from the page's own layout, on the first `step`.
             remote: RemoteOffice::new([0; MAX_FLOORS]),
-            session: OfficeSession::new(pack),
+            session: OfficeSession::new(pack.clone()),
             pets: PetKind::ALL.iter().copied().map(Pet::defaulted).collect(),
             rgba: Vec::new(),
             theme: &NORMAL,
@@ -277,6 +363,8 @@ impl LiveOffice {
             offline: true,
             caps_units: None,
             screen: Screen::on(clock),
+            pack,
+            pick: Pick::default(),
         })
     }
 
@@ -382,6 +470,7 @@ mod tests {
     use pixtuoid_core::remote::{Machine, Os, encode_local};
     use pixtuoid_core::state::reducer::Reducer;
     use pixtuoid_core::{AgentEvent, AgentId, SceneState, Transport};
+    use pixtuoid_scene::screen::ManualClock;
 
     use super::*;
 
@@ -427,5 +516,112 @@ mod tests {
             .any(|tip| tip.contains("Fix the build"));
         assert!(said, "no unit of the frame names the agent");
         let _: SystemTime = now;
+    }
+
+    /// An office on a TV's grid with `agents` sessions of one project in it.
+    fn office_of(agents: &[&str]) -> (LiveOffice, ManualClock) {
+        let clock = ManualClock::default();
+        let mut office = LiveOffice::on_screen(clock.clock()).expect("the pack parses");
+        office.set_large_names(true);
+        stream(&mut office, &clock, agents, NOW_MS);
+        (office, clock)
+    }
+
+    /// A step long enough after the last that no flash holds its frame back.
+    fn step(office: &mut LiveOffice, clock: &ManualClock, now_ms: f64) {
+        clock.advance(Duration::from_secs(1));
+        assert!(office.step(now_ms, 160, 90), "written");
+    }
+
+    fn stream(office: &mut LiveOffice, clock: &ManualClock, agents: &[&str], now_ms: f64) {
+        let now = pixtuoid_scene::anim::from_epoch_ms(now_ms);
+        let mut scene = SceneState::uniform(12);
+        let mut reducer = Reducer::new();
+        for name in agents {
+            let start = AgentEvent::SessionStart {
+                agent_id: AgentId::from_parts("omp", name),
+                source: "omp".into(),
+                session_id: (*name).into(),
+                cwd: "/work/repo".into(),
+                parent_id: None,
+            };
+            reducer.apply(&mut scene, start, now, Transport::Hook);
+        }
+        let line = encode_local(&scene, &Machine::new("here", Os::Other), now).expect("encodes");
+        office.remote.apply(line.as_bytes(), now).expect("its line");
+        // Walked in from the elevator and seated.
+        for step in 0..120 {
+            clock.advance(Duration::from_secs(1));
+            office.step(now_ms + f64::from(step) * 500.0, 160, 90);
+        }
+    }
+
+    /// The remote walks through everybody on a floor and back, says so when
+    /// nobody is farther that way, and the pick is the agent a click finds.
+    #[test]
+    fn the_arrows_reach_everyone_on_the_floor() {
+        let (mut office, _) = office_of(&["a", "b", "c", "d"]);
+        assert_eq!(office.picked(), None);
+        assert!(office.steer(1, 0), "the first press starts picking");
+        let mut seen = std::collections::BTreeSet::new();
+        seen.extend(office.picked());
+        for way in [(1, 0), (0, 1), (-1, 0), (0, -1)] {
+            for _ in 0..4 {
+                if !office.steer(way.0, way.1) {
+                    break;
+                }
+                seen.extend(office.picked());
+            }
+            assert!(!office.steer(way.0, way.1), "{way:?} ends at the edge");
+        }
+        assert_eq!(seen.len(), 4, "{seen:?}");
+        office.let_go();
+        assert_eq!(office.picked(), None);
+        // Down from the wall over somebody's head: once a pointer meets their
+        // name, it stays on them to their feet.
+        let units = || (0..160).flat_map(|x| (0..90).map(move |y| (x, y)));
+        let on: Vec<(u16, u16)> = units()
+            .filter(|&(x, y)| office.agent_at(x, y).as_deref() == seen.first().map(String::as_str))
+            .collect();
+        let (first, last) = (on[0], on[on.len() - 1]);
+        let middle = first.0.midpoint(last.0);
+        let met: Vec<u16> = (0..=last.1)
+            .filter(|&y| office.pick_at(middle, y))
+            .collect();
+        assert!(met[0] + 8 < first.1, "the name counts: {met:?}");
+        assert_eq!(met.len(), usize::from(last.1 - met[0]) + 1, "{met:?}");
+        assert!(!office.pick_at(0, 89), "nobody in the corner");
+    }
+
+    /// The card opens over the frame off the agent it is about, a pointer on
+    /// it is told apart from the office, and it closes once they leave, the
+    /// pick passing to whoever is still there.
+    #[test]
+    fn a_card_opens_on_the_picked_agent_and_closes_when_they_leave() {
+        let (mut office, clock) = office_of(&["a", "b"]);
+        let later = NOW_MS + 60_000.0;
+        step(&mut office, &clock, later);
+        assert!(office.steer(0, 0));
+        let picked = office.picked().expect("someone");
+        let bare = office.rgba.clone();
+        office.open_card(true);
+        step(&mut office, &clock, later);
+        assert!(office.card_open());
+        assert_ne!(office.rgba, bare, "the card is in the frame");
+        let units = || (0..160).flat_map(|x| (0..90).map(move |y| (x, y)));
+        assert!(units().any(|(x, y)| office.card_at(x, y)));
+        let hidden = units().any(|(x, y)| {
+            office.card_at(x, y) && office.agent_at(x, y).as_deref() == Some(picked.as_str())
+        });
+        assert!(!hidden, "it covers the agent it is about");
+
+        let stays = ["a", "b"]
+            .into_iter()
+            .find(|name| AgentId::from_parts("omp", name).raw().to_string() != picked)
+            .expect("the other");
+        stream(&mut office, &clock, &[stays], later);
+        assert!(!office.card_open());
+        let left = AgentId::from_parts("omp", stays).raw().to_string();
+        assert_eq!(office.picked(), Some(left));
     }
 }
