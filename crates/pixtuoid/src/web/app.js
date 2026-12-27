@@ -1,6 +1,6 @@
 // The live office's page: feeds the wasm office the lines `link.js` brings, draws
 // its frames, and hands it the pointer. A browser tab and Orca's panel share it.
-import { connect, focus, load, openPage, save } from "./link.js";
+import { connect, day, focus, load, openPage, save } from "./link.js";
 import init, { LiveOffice } from "./pixtuoid_web.js";
 
 const $ = (id) => document.getElementById(id);
@@ -179,6 +179,32 @@ function showDirectory() {
   if (focused) directory.querySelector(`[data-floor="${focused}"]`)?.focus();
 }
 
+/** How long the day plays. */
+const REPLAY_MS = 60_000;
+
+/** The whole company, or the floor again. */
+function showBuilding() {
+  office.show_building(!office.building_shown());
+  paintIn(0);
+}
+
+/** Play the last day back, or stop. */
+async function playDay() {
+  if (office.day_shown()) {
+    office.stop_day();
+    paintIn(0);
+    return;
+  }
+  say("Gathering the day…", 60_000);
+  try {
+    office.play_day(await day(), Date.now(), REPLAY_MS);
+    say("", 0);
+    paintIn(0);
+  } catch {
+    say("The day could not be read");
+  }
+}
+
 function goTo(floor) {
   if (floor < 0 || floor >= office.floors()) return;
   office.go_to(floor, Date.now());
@@ -222,6 +248,11 @@ function lost() {
   document.title = "pixtuoid (offline)";
 }
 
+function signals(data) {
+  office.set_signals(data);
+  paintIn(0);
+}
+
 function line(data) {
   try {
     office.apply(data, Date.now());
@@ -256,6 +287,13 @@ function listen(kept) {
     showTip(Date.now());
   });
   canvas.addEventListener("click", (event) => {
+    if (office.building_shown()) {
+      const scale = canvas.width / canvas.clientWidth;
+      const floor = office.building_at(Math.floor(event.offsetX * scale), Math.floor(event.offsetY * scale), true);
+      if (floor !== undefined) office.enter_building(Date.now());
+      paintIn(0);
+      return;
+    }
     const { x, y } = unitAt(event);
     const agent = office.agent_at(x, y);
     if (agent) openTerminal(agent);
@@ -279,6 +317,8 @@ function listen(kept) {
       "=": () => zoomBy(-1),
       "-": () => zoomBy(1),
       f: fullScreen,
+      b: showBuilding,
+      r: playDay,
     }[event.key];
     if (!act) return;
     event.preventDefault();
@@ -317,7 +357,7 @@ try {
   office = new LiveOffice();
   layOut();
   listen(kept);
-  connect({ line, lost });
+  connect({ line, signals, lost });
 } catch (error) {
   status.textContent = `The office could not open: ${error.message}`;
 }

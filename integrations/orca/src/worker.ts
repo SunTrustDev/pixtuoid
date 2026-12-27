@@ -27,6 +27,7 @@ function program(): string {
 
 export default function activate(orca: OrcaWorkerApi): void {
   let latest: string | null = null
+  let signals: string | null = null
   let shown = ''
   let server: ChildProcess | undefined
   let complaint = ''
@@ -73,10 +74,16 @@ export default function activate(orca: OrcaWorkerApi): void {
       try {
         await follow(
           SERVER,
-          (line) => {
-            retry = FIRST_RETRY_MS
-            complaint = ''
-            publish(line)
+          {
+            line: (line) => {
+              retry = FIRST_RETRY_MS
+              complaint = ''
+              publish(line)
+            },
+            signals: (json) => {
+              signals = json
+              orca.panels.post('office.signals', { json })
+            }
           },
           stop.signal
         )
@@ -93,7 +100,11 @@ export default function activate(orca: OrcaWorkerApi): void {
     server?.stdin?.end()
   }
 
-  orca.panels.handle('office.latest', () => ({ line: latest }))
+  orca.panels.handle('office.latest', () => ({ line: latest, signals }))
+  orca.panels.handle('office.day', async () => {
+    const reply = await fetch(`${SERVER}/day`).catch(() => null)
+    return { json: reply?.ok ? await reply.text() : null }
+  })
   orca.panels.handle('office.focus', async ({ id }) => {
     if (!/^\d+$/.test(id)) return { found: false }
     const reply = await fetch(`${SERVER}/focus/${id}`, { method: 'POST', headers: { 'X-Pixtuoid': '1' } })

@@ -30,6 +30,15 @@ test('a scene cut between two reads arrives whole', async () => {
     yield bytes.subarray(inside)
   }
   const lines: string[] = []
-  for await (const line of events(chunks())) lines.push(line)
+  for await (const { data } of events(chunks())) lines.push(data)
   assert.deepEqual(lines, ['{"a":"è"}', '{"b":2}'])
+})
+
+test('what comes beside a scene is not taken for one', async () => {
+  async function* chunks() {
+    yield Buffer.from('event: signals\ndata: {"talks":[]}\n\ndata: {"agents":[]}\n\n')
+  }
+  const names: string[] = []
+  for await (const { name } of events(chunks())) names.push(name)
+  assert.deepEqual(names, ['signals', 'message'])
 })

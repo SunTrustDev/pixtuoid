@@ -21,8 +21,9 @@ export function save(key, value) {
   }
 }
 
-/** Hand `line` each scene the server sends, and call `lost` when it goes. */
-export function connect({ line, lost }) {
+/** Hand `line` each scene the server sends and `signals` what it tells beside
+ * them, and call `lost` when it goes. */
+export function connect({ line, signals, lost }) {
   let events;
   let silence;
   const open = () => {
@@ -40,6 +41,10 @@ export function connect({ line, lost }) {
       listen();
       line(data);
     };
+    events.addEventListener("signals", ({ data }) => {
+      listen();
+      signals(data);
+    });
     // The browser retries by itself, unless it gave up.
     events.onerror = () => {
       lost();
@@ -53,6 +58,13 @@ export function connect({ line, lost }) {
 export async function focus(id) {
   const reply = await fetch(`/focus/${id}`, { method: "POST", headers: { "X-Pixtuoid": "1" } });
   return reply.ok;
+}
+
+/** The last day's work, for a replay. */
+export async function day() {
+  const reply = await fetch("/day");
+  if (!reply.ok) throw new Error(`the day: ${reply.status}`);
+  return reply.text();
 }
 
 export function openPage(url) {

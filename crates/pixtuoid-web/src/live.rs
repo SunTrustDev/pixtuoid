@@ -10,8 +10,10 @@ use serde::Serialize;
 use wasm_bindgen::prelude::*;
 
 use pixtuoid_core::remote::RemoteOffice;
+use pixtuoid_core::signals::Signals;
 use pixtuoid_core::state::{ActivityState, MAX_FLOORS, SceneState};
 use pixtuoid_scene::anim::Motion;
+use pixtuoid_scene::building::Building;
 use pixtuoid_scene::display::cells::CellGrid;
 use pixtuoid_scene::display::zone_hue;
 use pixtuoid_scene::floor::{Conditions, FloorInputs, OfficeSession, PetInputs};
@@ -21,6 +23,7 @@ use pixtuoid_scene::look::{Dim, LookKind, RenderInputs, WorldText};
 use pixtuoid_scene::pack::{OfficeArt, PackError, load_bundled_pack};
 use pixtuoid_scene::pet::{Pet, PetKind};
 use pixtuoid_scene::render_scale::PixelFit;
+use pixtuoid_scene::replay::Replay;
 use pixtuoid_scene::screen::{Screen, ScreenClock};
 use pixtuoid_scene::sky::WeatherPolicy;
 use pixtuoid_scene::theme::{ALL_THEMES, NORMAL, Theme, theme_by_name};
@@ -49,6 +52,12 @@ pub struct LiveOffice {
     pack: Arc<OfficeArt>,
     /// The agent a remote control has picked.
     pick: Pick,
+    building: Building,
+    /// Whether the whole company shows in place of one floor.
+    whole: bool,
+    /// The day playing back in place of the live office.
+    replay: Option<Replay>,
+    capacities: [usize; MAX_FLOORS],
 }
 
 #[wasm_bindgen]
@@ -72,6 +81,18 @@ impl LiveOffice {
         self.remote
             .apply(line.as_bytes(), pixtuoid_scene::anim::from_epoch_ms(now_ms))
             .map_err(|e| JsError::new(&e.to_string()))
+    }
+
+    /// Take what the server told beside its lines: a [`Signals`] as JSON.
+    ///
+    /// # Errors
+    ///
+    /// If it is malformed.
+    pub fn set_signals(&mut self, json: &str) -> Result<(), JsError> {
+        let signals: Signals =
+            serde_json::from_str(json).map_err(|e| JsError::new(&e.to_string()))?;
+        self.remote.set_signals(signals);
+        Ok(())
     }
 
     /// Whether the page has lost the server.
@@ -128,9 +149,28 @@ impl LiveOffice {
                 pixtuoid_scene::floor::floor_capacity(viewport, seed)
             });
             self.remote.set_capacities(desks, now);
+            if let Some(replay) = &mut self.replay {
+                replay.set_capacities(desks, now);
+            }
+            self.capacities = desks;
             self.caps_units = Some(units);
         }
-        let scene = self.remote.scene();
+        let scale = self.fit.scale();
+        let px = (scale.to_buffer(units.0), scale.to_buffer(units.1));
+        let scene = match &mut self.replay {
+            Some(replay) => replay.advance(now),
+            None => self.remote.scene(),
+        };
+        if self.whole {
+            let mut picture = self.building.draw(scene, self.theme, now, px).clone();
+            if let Some(replay) = &self.replay {
+                replay.paint(&mut picture, self.theme, &self.pack, now);
+            }
+            self.screen.blank(px);
+            super::expand_rgba(&mut self.rgba, &picture);
+            self.screen.landed();
+            return true;
+        }
         // The page plays no sound, so the frame's audio intent goes nowhere.
         let _ = self.session.render(
             self.fit.look(LookKind::Cutaway, self.text),
@@ -141,7 +181,8 @@ impl LiveOffice {
                     conditions: Conditions {
                         weather: self.weather,
                         motion: self.motion,
-                        offline: self.offline,
+                        // A day gone by needs no server.
+                        offline: self.offline && self.replay.is_none(),
                     },
                     pets: PetInputs::default(),
                 },
@@ -154,8 +195,6 @@ impl LiveOffice {
             &self.pets,
             self.theme.surface.bg_fallback,
         );
-        let scale = self.fit.scale();
-        let px = (scale.to_buffer(units.0), scale.to_buffer(units.1));
         let Some(picture) = self.session.picture() else {
             self.screen.blank(px);
             let bg = self.theme.surface.bg_fallback;
@@ -166,6 +205,13 @@ impl LiveOffice {
         };
         if !self.screen.admit(&picture, px, (), None).written() {
             return false;
+        }
+        if let Some(replay) = &self.replay {
+            let mut played = picture.pixels().clone();
+            replay.paint(&mut played, self.theme, &self.pack, now);
+            super::expand_rgba(&mut self.rgba, &played);
+            self.screen.landed();
+            return true;
         }
         super::expand_rgba(&mut self.rgba, picture.pixels());
         if let Some(hits) = picture.hits() {
@@ -192,6 +238,9 @@ impl LiveOffice {
     /// How long after `now_ms` the office next needs a frame by itself, in ms;
     /// 0 while something moves.
     pub fn until_next_paint(&self, now_ms: f64) -> f64 {
+        if self.whole || self.replay.is_some() {
+            return 0.0;
+        }
         self.session
             .until_next_paint(pixtuoid_scene::anim::from_epoch_ms(now_ms))
             .map_or(0.0, |wait: Duration| wait.as_secs_f64() * 1_000.0)
@@ -261,6 +310,86 @@ impl LiveOffice {
         match self.hit(x, y)?.action(None)? {
             HitAction::Focus(id) => Some(id.raw().to_string()),
             HitAction::Pet(_) | HitAction::Open(_) => None,
+        }
+    }
+
+    /// Show the whole company, the floor showing picked, or that floor again.
+    pub fn show_building(&mut self, whole: bool) {
+        if whole && !self.whole {
+            self.building.select(self.session.nav().current());
+        }
+        self.whole = whole;
+    }
+
+    /// Whether the whole company shows.
+    pub fn building_shown(&self) -> bool {
+        self.whole
+    }
+
+    /// Pick the next floor with anyone on it, `up` or down; whether there was one.
+    pub fn steer_building(&mut self, up: bool) -> bool {
+        let scene = self.remote.scene();
+        self.building.steer(up, scene)
+    }
+
+    /// Go into the picked floor.
+    pub fn enter_building(&mut self, now_ms: f64) {
+        self.whole = false;
+        self.go_to(self.building.selected(), now_ms);
+    }
+
+    /// The floor at pixel `(x, y)` of the whole company's picture.
+    pub fn building_at(&mut self, x: u16, y: u16, pick: bool) -> Option<usize> {
+        let floor = self.building.floor_at(x, y)?;
+        if pick {
+            self.building.select(floor);
+        }
+        Some(floor)
+    }
+
+    /// Play `json`, a [`Day`](pixtuoid_core::signals::Day), over `length_ms`.
+    ///
+    /// # Errors
+    ///
+    /// If it is malformed.
+    pub fn play_day(&mut self, json: &str, now_ms: f64, length_ms: f64) -> Result<(), JsError> {
+        let day = serde_json::from_str(json).map_err(|e| JsError::new(&e.to_string()))?;
+        self.pick.let_go();
+        self.replay = Some(Replay::new(
+            day,
+            self.capacities,
+            pixtuoid_scene::anim::from_epoch_ms(now_ms),
+            Duration::from_secs_f64((length_ms / 1_000.0).max(1.0)),
+        ));
+        Ok(())
+    }
+
+    /// Back to the live office.
+    pub fn stop_day(&mut self) {
+        self.replay = None;
+    }
+
+    /// Whether a day plays, or shows its closing card.
+    pub fn day_shown(&self) -> bool {
+        self.replay.is_some()
+    }
+
+    /// Whether the day playing is over.
+    pub fn day_over(&self) -> bool {
+        self.replay.as_ref().is_some_and(Replay::over)
+    }
+
+    /// Hold the day playing, or go on.
+    pub fn pause_day(&mut self, paused: bool, now_ms: f64) {
+        if let Some(replay) = &mut self.replay {
+            replay.pause(paused, pixtuoid_scene::anim::from_epoch_ms(now_ms));
+        }
+    }
+
+    /// Jump by a share of the day playing, -1 to 1.
+    pub fn seek_day(&mut self, by: f32, now_ms: f64) {
+        if let Some(replay) = &mut self.replay {
+            replay.seek(by, pixtuoid_scene::anim::from_epoch_ms(now_ms));
         }
     }
 
@@ -353,6 +482,10 @@ impl LiveOffice {
             // Desks come from the page's own layout, on the first `step`.
             remote: RemoteOffice::new([0; MAX_FLOORS]),
             session: OfficeSession::new(pack.clone()),
+            building: Building::new(pack.clone()),
+            whole: false,
+            replay: None,
+            capacities: [0; MAX_FLOORS],
             pets: PetKind::ALL.iter().copied().map(Pet::defaulted).collect(),
             rgba: Vec::new(),
             theme: &NORMAL,

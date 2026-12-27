@@ -33,10 +33,13 @@ async function follow() {
       const text = new TextDecoder();
       for await (const chunk of reply.body!) {
         rest += text.decode(chunk, { stream: true });
-        const lines = rest.split("\n");
-        rest = lines.pop()!;
-        for (const line of lines) if (line.startsWith("data: ")) {
-          office.apply(line.slice(6), Date.now());
+        const events = rest.split("\n\n");
+        rest = events.pop()!;
+        for (const event of events) {
+          const rows = event.split("\n"), data = rows.find((row) => row.startsWith("data: "))?.slice(6);
+          if (!data) continue;
+          if (rows.includes("event: signals")) office.set_signals(data);
+          else if (!rows.some((row) => row.startsWith("event: "))) office.apply(data, Date.now());
           office.set_offline(false);
         }
       }
@@ -50,21 +53,83 @@ async function follow() {
 }
 void follow();
 
-// The tour: every floor with somebody, longer where an agent waits for the user.
+// The tour: the whole company, then every floor with somebody, longer where an
+// agent waits for the user.
 let leave = 0;
 function tour(now: number) {
+  if (office.day_shown()) {
+    if (!office.day_over()) leave = now + CARD;
+    else if (now >= leave) office.stop_day();
+    return;
+  }
   if (now < leave) return;
   office.let_go();
   const floors: { floor: number; projects: { waiting: number }[] }[] = JSON.parse(office.directory());
   if (floors.length === 0) return;
   const at = floors.findIndex((row) => row.floor === office.floor());
-  const next = floors[(at + floors.length - 1) % floors.length]!;
+  // From the top floor down, and out to the whole company after the last.
+  if (!office.building_shown() && floors.length > 1 && at === floors.length - 1) {
+    office.show_building(true);
+    leave = now + 20_000;
+    return;
+  }
+  office.show_building(false);
+  const next = floors[(at + 1) % floors.length]!;
   if (next.floor !== office.floor()) office.go_to(next.floor, now);
   leave = now + (next.projects.some((p) => p.waiting > 0) ? 30_000 : 14_000);
 }
 
 /** How long the office stays where the remote left it before the tour goes on. */
 const HELD = 60_000;
+/** How long a day takes to play, and its closing card stays. */
+const REPLAY = 60_000, CARD = 40_000;
+let paused = false;
+
+/** What the last press leads to, for the screen to say. */
+let hint = "";
+
+let gathering = false;
+async function playDay() {
+  if (gathering) return;
+  gathering = true;
+  try {
+    const reply = await fetch(`${OFFICE}/day`);
+    if (!reply.ok) throw new Error(`the day: ${reply.status}`);
+    office.play_day(await reply.text(), Date.now(), REPLAY);
+    office.show_building(true);
+    paused = false;
+  } catch (error) {
+    console.log(String(error));
+  } finally {
+    gathering = false;
+  }
+}
+
+/** A key while a day plays. */
+function pressDay(key: string): boolean {
+  const now = Date.now();
+  if (key === "ArrowLeft" || key === "ArrowRight") office.seek_day(key === "ArrowLeft" ? -0.05 : 0.05, now);
+  else if (key === "ArrowUp" || key === "ArrowDown") office.show_building(!office.building_shown());
+  else if (key === "Enter") {
+    paused = !paused;
+    office.pause_day(paused, now);
+  } else if (key === "Back") {
+    office.stop_day();
+    office.show_building(true);
+  } else return false;
+  return true;
+}
+
+/** A key over the whole company. */
+function pressBuilding(key: string): boolean {
+  if (key === "ArrowUp" || key === "ArrowDown") office.steer_building(key === "ArrowUp");
+  else if (key === "Enter") office.enter_building(Date.now());
+  else if (key === "ArrowRight") {
+    hint = "Gathering the last day\u2026";
+    void playDay();
+  } else return false;
+  return true;
+}
 const ARROWS: Record<string, [number, number]> = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
 
 function ride(by: number) {
@@ -75,6 +140,9 @@ function ride(by: number) {
 /** Whether the key did something: an unused Back is the browser's. */
 function press(key: string): boolean {
   leave = Date.now() + HELD;
+  hint = "";
+  if (office.day_shown()) return pressDay(key);
+  if (office.building_shown()) return pressBuilding(key);
   const way = ARROWS[key];
   if (way) {
     if (!office.steer(...way)) ride(-way[1]);
@@ -87,10 +155,13 @@ function press(key: string): boolean {
     return true;
   }
   if (key === "Back") {
-    const used = !!office.picked();
     if (office.card_open()) office.open_card(false);
-    else { office.let_go(); leave = Date.now() + 8000; }
-    return used;
+    else if (office.picked()) office.let_go();
+    else {
+      office.show_building(true);
+      hint = "\u25b2\u25bc: floor \u00b7 OK: go in \u00b7 \u25b6: replay the day \u00b7 Back: leave";
+    }
+    return true;
   }
   const near = zoom + ({ PageUp: -1, PageDown: 1 }[key] ?? 0);
   if (FRAMINGS[near] && near !== zoom) { zoom = near; for (const stop of [...streams.values()]) stop(); }
@@ -99,6 +170,15 @@ function press(key: string): boolean {
 
 /** The pointer at `(x, y)` of the video. */
 function point(x: number, y: number, click: boolean) {
+  if (office.day_shown()) return;
+  if (office.building_shown()) {
+    // The whole company is drawn a pixel for each of the office's.
+    const px = unit / office.scale();
+    const floor = office.building_at(Math.floor(x / px), Math.floor(y / px), true);
+    if (floor !== undefined) leave = Date.now() + HELD;
+    if (click && floor !== undefined) office.enter_building(Date.now());
+    return;
+  }
   const at = [Math.floor(x / unit), Math.floor(y / unit)] as const;
   if (!click) {
     // An open card stays on its agent under a passing pointer.
@@ -185,11 +265,18 @@ const page = `<!doctype html><html lang="it"><meta charset="utf-8"><title>Uffici
 <video id="v" muted autoplay playsinline></video><div id="tip"></div>
 <script>
 const v = document.getElementById("v"), tip = document.getElementById("tip"), errors = [], app = location.search === "?app";
-tip.textContent = app ? "Arrows: pick an agent \\u00b7 OK: open their card" : "Press OK, then point at an agent";
+tip.textContent = app ? "Arrows: pick an agent \\u00b7 OK: open their card \\u00b7 Back: the whole company" : "Press OK, then point at an agent";
 addEventListener("error", (e) => errors.push(String(e.message)));
 setTimeout(() => (tip.style.opacity = 0), 12000);
 const full = () => { tip.style.opacity = 0; if (!app && !document.fullscreenElement) document.documentElement.requestFullscreen().catch((e) => errors.push(String(e))); void v.play(); };
 const post = (path, body) => fetch(path, { method: "POST", body });
+let hush;
+// Whether the press did something.
+const press = async (name) => {
+  const { used, say } = await (await post("/key", name)).json();
+  if (say) { tip.textContent = say; tip.style.opacity = 1; clearTimeout(hush); hush = setTimeout(() => (tip.style.opacity = 0), 8000); }
+  return used;
+};
 // Where on the video, which keeps its shape in the window, a pointer is.
 const point = (e, click) => {
   const s = Math.min(innerWidth / 1920, innerHeight / 1080), x = (e.clientX - (innerWidth - 1920 * s) / 2) / s, y = (e.clientY - (innerHeight - 1080 * s) / 2) / s;
@@ -201,10 +288,10 @@ addEventListener("click", (e) => { key = "click " + e.clientX + "," + e.clientY;
 // The TV's own Back goes back a page: one of these is there to be gone back
 // from, and comes again while Back has something to undo here.
 if (!app) history.pushState(1, "");
-const back = async () => { const used = await (await post("/key", "Back")).text() === "true"; if (used) history.pushState(1, ""); else history.back(); };
+const back = async () => { const used = await press("Back"); if (used) history.pushState(1, ""); else history.back(); };
 addEventListener("popstate", () => { key = "back"; void back(); });
 // In the app, a Back with nothing to undo closes it.
-const undo = async () => { if (await (await post("/key", "Back")).text() !== "true" && app) parent.postMessage("leave", "*"); };
+const undo = async () => { if (!(await press("Back")) && app) parent.postMessage("leave", "*"); };
 // By code: a TV names its keys by it alone.
 const NAMES = { 13: "Enter", 37: "ArrowLeft", 38: "ArrowUp", 39: "ArrowRight", 40: "ArrowDown", 33: "PageUp", 34: "PageDown", 27: "Back", 10009: "Back" };
 const pressed = (e) => {
@@ -212,7 +299,7 @@ const pressed = (e) => {
   const name = NAMES[e.keyCode];
   if (!name) return false;
   if (name === "Back") void undo();
-  else { full(); void post("/key", name); }
+  else { full(); void press(name).catch(() => {}); }
   return true;
 };
 addEventListener("keydown", (e) => { if (pressed(e)) e.preventDefault(); });
@@ -266,7 +353,10 @@ const server = Bun.serve({
       cost = frames = 0; handled = performance.now();
       return new Response(null, { status: 204 });
     }
-    if (post && pathname === "/key") return new Response(String(press((await request.text()).slice(0, 20))));
+    if (post && pathname === "/key") {
+      const used = press((await request.text()).slice(0, 20));
+      return Response.json({ used, say: hint });
+    }
     if (post && pathname === "/point") {
       const { x, y, click } = await request.json() as { x: number; y: number; click: boolean };
       if (!(x >= 0 && x < WIDTH && y >= 0 && y < HEIGHT)) return new Response(null, { status: 400 });
