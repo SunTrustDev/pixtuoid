@@ -6,7 +6,7 @@ use pixtuoid_core::state::{FloorPod, POD_DESKS, Zone};
 
 use super::{Align, Covering, TextRole, TextRun, TextSpan};
 use crate::layout::{Bounds, DESK_H, DESK_W, INTER_POD_AISLE_X, INTER_POD_AISLE_Y, Point};
-use crate::layout::{POD_SIDE, SceneLayout};
+use crate::layout::{HomeDesk, INTRA_POD_GAP_X, INTRA_POD_GAP_Y, POD_SIDE, SceneLayout};
 use crate::sprite::Rgb;
 use crate::theme::Theme;
 
@@ -46,12 +46,15 @@ struct Lain<'a> {
     parts: Vec<(Bounds, bool)>,
 }
 
+/// Whether one of `agents` holds a desk in `pod`.
+fn filled(pod: FloorPod, agents: &[AgentSlot]) -> bool {
+    (agents.iter())
+        .filter_map(|agent| agent.desk)
+        .any(|desk| FloorPod::of(desk) == pod)
+}
+
 fn lain<'a>(zones: &'a [Zone], agents: &[AgentSlot], layout: &SceneLayout) -> Vec<Lain<'a>> {
-    let filled = |pod: FloorPod| {
-        (agents.iter())
-            .filter_map(|agent| agent.desk)
-            .any(|desk| FloorPod::of(desk) == pod)
-    };
+    let filled = |pod| filled(pod, agents);
     (zones.iter())
         .filter(|zone| zone.pods.iter().any(|&pod| filled(pod)))
         .map(|zone| {
@@ -73,6 +76,14 @@ fn pod_box(pod: FloorPod, layout: &SceneLayout) -> Option<Bounds> {
     let desks = (layout.home_desks.iter())
         .skip(pod.index * POD_DESKS)
         .take(POD_DESKS);
+    desks_box(desks, layout)
+}
+
+/// The ground `desks` stand on, clear of the wall; `None` for no desk.
+fn desks_box<'a>(
+    desks: impl Iterator<Item = &'a HomeDesk>,
+    layout: &SceneLayout,
+) -> Option<Bounds> {
     let (mut x0, mut y0, mut x1, mut y1) = (u16::MAX, u16::MAX, 0, 0);
     for desk in desks {
         x0 = x0.min(desk.at.x);
@@ -119,6 +130,73 @@ fn joined(mut boxes: Vec<Bounds>) -> Vec<Bounds> {
         boxes.remove(j);
     }
     boxes
+}
+
+/// A zone whose project has [signals](pixtuoid_core::signals::Signals).
+pub(crate) struct Plot<'a> {
+    pub(crate) zone: &'a Zone,
+    pub(crate) project: &'a pixtuoid_core::signals::Project,
+    /// The pods it fills, by their index on the floor.
+    pub(crate) pods: Vec<usize>,
+    /// The ground under each group of neighbouring desks in one of its pods.
+    pub(crate) groups: Vec<Bounds>,
+    /// [`groups`](Self::groups), neighbours made one.
+    pub(crate) parts: Vec<Bounds>,
+}
+
+/// The ground of each group of neighbouring desks in pod `index`: one where
+/// the pod is whole, more where the floor's edge left its desks apart.
+fn groups(index: usize, layout: &SceneLayout) -> Vec<Bounds> {
+    let near = |a: &HomeDesk, b: &HomeDesk| {
+        a.at.x.abs_diff(b.at.x) <= DESK_W + INTRA_POD_GAP_X
+            && a.at.y.abs_diff(b.at.y) <= DESK_H + INTRA_POD_GAP_Y
+    };
+    let mut groups: Vec<Vec<HomeDesk>> = Vec::new();
+    for desk in (layout.home_desks.iter())
+        .skip(index * POD_DESKS)
+        .take(POD_DESKS)
+    {
+        match groups.iter_mut().find(|g| g.iter().any(|d| near(d, desk))) {
+            Some(group) => group.push(*desk),
+            None => groups.push(vec![*desk]),
+        }
+    }
+    (groups.iter())
+        .filter_map(|group| desks_box(group.iter(), layout))
+        .collect()
+}
+
+/// Each of `zones` whose project is in `projects`.
+pub(crate) fn plots<'a>(
+    zones: &'a [Zone],
+    agents: &[AgentSlot],
+    layout: &SceneLayout,
+    projects: &'a std::collections::BTreeMap<String, pixtuoid_core::signals::Project>,
+) -> Vec<Plot<'a>> {
+    if projects.is_empty() {
+        return Vec::new();
+    }
+    let filled = |pod| filled(pod, agents);
+    (zones.iter())
+        .filter_map(|zone| {
+            let project = projects.get(&*zone.project)?;
+            let pods: Vec<usize> = (zone.pods.iter())
+                .filter(|&&pod| filled(pod))
+                .map(|pod| pod.index)
+                .collect();
+            let groups: Vec<Bounds> = (pods.iter())
+                .flat_map(|&index| groups(index, layout))
+                .collect();
+            let parts = joined(groups.clone());
+            (!pods.is_empty()).then_some(Plot {
+                zone,
+                project,
+                pods,
+                groups,
+                parts,
+            })
+        })
+        .collect()
 }
 
 /// The coverings `zones` lay under the desks `agents` hold.

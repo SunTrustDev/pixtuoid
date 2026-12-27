@@ -202,6 +202,7 @@ fn signals(cast: &[Actor], now: SystemTime, only: Option<&str>) -> Signals {
                 "Jimboland".to_owned(),
                 Project {
                     level: 4,
+                    grown_ms: None,
                     bug: Some(Bug {
                         id: 7,
                         title: "WalksAMinuteOverAPole timed out".to_owned(),
@@ -215,6 +216,7 @@ fn signals(cast: &[Actor], now: SystemTime, only: Option<&str>) -> Signals {
                 "M2Core".to_owned(),
                 Project {
                     level: 1,
+                    grown_ms: None,
                     bug: None,
                 },
             ),

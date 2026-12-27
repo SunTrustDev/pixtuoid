@@ -71,6 +71,9 @@ use super::rooms::walls::WallPiece;
 /// with the visual.
 const WALL_ROUTING_MARGIN_X: u16 = 1;
 
+/// The rows along the floor's south edge nobody walks on.
+pub(crate) const BASEBOARD_H: u16 = 3;
+
 /// The placed-piece inventory the mask stamps — a NAMED input so the
 /// interchangeable `Option<Point>` pieces can't be positionally swapped, and so
 /// `build_walkable_mask` destructures it with NO `..` (a new field added here
@@ -168,8 +171,6 @@ pub(super) fn build_walkable_mask(obs: &MaskObstacles) -> WalkableMask {
     // carpet apron, and blocking them pushed the walkable boundary south of the
     // visible wall base (invariant #6).
     mask.mark_blocked(0, 0, buf_w, super::wall_band_h(top_margin), 0);
-    const BASEBOARD_H: u16 = 3;
-
     let baseboard_top = south.saturating_sub(BASEBOARD_H);
     mask.mark_blocked(0, baseboard_top, buf_w, BASEBOARD_H, 0);
 
