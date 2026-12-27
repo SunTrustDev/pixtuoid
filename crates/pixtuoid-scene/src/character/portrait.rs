@@ -45,14 +45,20 @@ impl OfficeArt {
     /// }
     /// ```
     pub fn portrait(&self, agent: &AgentSlot) -> (Frame, Density) {
+        self.figure(agent, STANDING)
+    }
+
+    /// [`portrait`](Self::portrait) in any `pose`, its canvas one size for
+    /// every agent in it.
+    pub(crate) fn figure(&self, agent: &AgentSlot, pose: SpritePose) -> (Frame, Density) {
         let scale = RenderScale::from(self.max_density_variant());
-        let standing = densest_frame(self, STANDING.anim_name, STANDING.frame_idx, scale);
-        let headroom = max_rise(self, &standing);
+        let art = densest_frame(self, pose.anim_name, pose.frame_idx, scale);
+        let headroom = max_rise(self, &art);
         let (width, height) = (
-            standing.frame.width(),
-            standing.frame.height().saturating_add(headroom),
+            art.frame.width(),
+            art.frame.height().saturating_add(headroom),
         );
-        let key = character_key(STANDING, agent, self, scale);
+        let key = character_key(pose, agent, self, scale);
         let mut cache = FrameCache::new();
         let figure = keyed_character_frame(&key, self, scale, &mut cache).frame;
         let mut canvas = Frame::from_pixels(
@@ -69,15 +75,10 @@ impl OfficeArt {
                 }
             }
         }
-        let base = densest_frame(
-            self,
-            STANDING.anim_name,
-            STANDING.frame_idx,
-            RenderScale::ONE,
-        );
+        let base = densest_frame(self, pose.anim_name, pose.frame_idx, RenderScale::ONE);
         let cap = base
             .head
-            .and_then(|head| team_cap(agent, self, head.view, STANDING.flip_x));
+            .and_then(|head| team_cap(agent, self, head.view, pose.flip_x));
         let head = Head::of(&key, &base, Point { x: 0, y: 0 });
         if let (Some(cap), Some(Head::Dressed { brow, .. })) = (cap, head) {
             cap_look(cap, brow, &mut |at, _, c, _| {
@@ -88,7 +89,7 @@ impl OfficeArt {
                 }
             });
         }
-        (canvas, standing.density)
+        (canvas, art.density)
     }
 }
 

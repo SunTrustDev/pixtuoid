@@ -12,6 +12,7 @@ fn bare_wall(w: u16, top_wall_h: u16) -> crate::outside::Wall {
         span: 0..w,
         band_h: top_wall_h,
         bays: window_bays(0..w, 0..0).collect(),
+        open: false,
     }
 }
 
