@@ -21,7 +21,7 @@ const office = new LiveOffice();
 office.set_large_names(true);
 /** What ends the stream each screen watches, by address. */
 const streams = new Map<string, () => void>();
-let zoom = 1, unit = 1, viewers = 0, cost = 0, frames = 0;
+let zoom = 0, unit = 1, viewers = 0, cost = 0, frames = 0;
 let handled = 0;
 
 async function follow() {
@@ -71,7 +71,7 @@ function tour(now: number) {
   const at = floors.findIndex((row) => row.floor === office.floor());
   const next = floors[(at + 1) % floors.length]!;
   if (next.floor !== office.floor()) office.go_to(next.floor, now);
-  leave = now + (next.projects.some((p) => p.waiting > 0) ? 30_000 : 14_000);
+  leave = now + (next.projects.some((p) => p.waiting > 0) ? 30_000 : 15_000);
 }
 
 /** How long the office stays where the remote left it before the tour goes on. */

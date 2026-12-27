@@ -85,6 +85,19 @@ impl Brief {
         brief
     }
 
+    /// It with the tasks of the projects on `floor` alone: words beside a room are
+    /// taken to be about it.
+    pub(crate) fn with_tasks_of(mut self, floor: &SceneState) -> Self {
+        let here: Vec<_> = (floor.agents.values())
+            .map(|agent| floor.project_of(agent))
+            .collect();
+        self.tasks.retain(|task| {
+            here.iter()
+                .any(|project| name_of(project.as_ref()) == task.project)
+        });
+        self
+    }
+
     /// Whom the user is to see to first by `ms`, their project, and how many
     /// wait after them.
     pub(crate) fn next(&self, ms: u64) -> Option<(Turn, &str, usize)> {

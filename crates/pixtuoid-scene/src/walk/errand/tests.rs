@@ -563,3 +563,30 @@ fn names_and_words_of_a_gathering_never_cover_a_name() {
         }
     }
 }
+
+/// Where a walk tells of a message, one for its own sake would lie: the idle
+/// stroll only in an office whose host knows no better.
+#[test]
+fn nobody_strolls_where_errands_are_real() {
+    let gets_up = |f: &SimFrame| {
+        (f.poses.values().flatten()).any(|pose| matches!(pose, Pose::Walking { .. }))
+    };
+    let minutes = 4 * 60;
+    let names = ["a", "b", "c", "d", "e"];
+    let mut plain = Room::new(&names, ActivityState::Idle);
+    assert!(
+        plain.until(minutes, gets_up).is_some(),
+        "premise: they stroll"
+    );
+    let mut told = Room::new(&names, ActivityState::Idle);
+    Arc::make_mut(&mut told.scene.signals)
+        .wins
+        .push(pixtuoid_core::signals::Win {
+            id: 1,
+            project: String::new(),
+            kind: pixtuoid_core::signals::WinKind::Push,
+            at_ms: epoch_ms(t0()),
+            title: String::new(),
+        });
+    assert!(told.until(minutes, gets_up).is_none());
+}

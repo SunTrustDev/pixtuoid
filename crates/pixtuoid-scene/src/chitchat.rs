@@ -231,7 +231,7 @@ pub(crate) fn supports_chitchat(kind: WaypointKind) -> bool {
 /// room, and to stand over one desk.
 const SAID_CELLS: u16 = 18;
 /// The lines real words take at most.
-const SAID_LINES: usize = 2;
+const SAID_LINES: usize = 3;
 
 /// What a bubble says.
 #[derive(Debug, Clone)]
@@ -386,11 +386,11 @@ mod tests {
     }
 
     #[test]
-    fn real_words_keep_whole_words_on_two_lines() {
+    fn real_words_keep_whole_words_on_their_lines() {
         assert_eq!(said("Merged."), ["Merged."]);
         assert_eq!(
-            said("Build on your own branch, then report the check."),
-            ["Build on your own", "branch, then…"]
+            said("Build on your own branch, then report the check to me."),
+            ["Build on your own", "branch, then", "report the check…"]
         );
         assert_eq!(said("  \n "), Vec::<String>::new());
     }
@@ -402,7 +402,7 @@ mod tests {
             "crates/pixtuoid-scene/src/walk/errand.rs is ready",
             "see crates/pixtuoid-scene/src/walk/errand.rs",
             "検査を実行してから結果を報告してください",
-            "123456789012345678 1234567890 and the rest of it",
+            "123456789012345678 1234567890 and the rest of it is a line too long",
         ] {
             let lines = said(text);
             assert!(lines.len() <= SAID_LINES, "{lines:?}");

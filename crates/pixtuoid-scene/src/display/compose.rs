@@ -783,6 +783,12 @@ fn collect_pieces(
         if fixture.kind == crate::layout::FixtureKind::NeonSign {
             (fixture.visual, _) = layout.board_panel_for(text);
         }
+        // A large board hangs over what a plain one leaves room for.
+        let behind = matches!(fixture.kind, crate::layout::FixtureKind::NoticeBoard { .. })
+            && fixture.visual.overlaps(layout.board_panel_for(text).0);
+        if behind {
+            continue;
+        }
         push_fixture(fixture, inputs, &carried, &mut order);
     }
     wall_segments(layout, crate::glass::WallTrim::of(office.theme), &mut order);
@@ -1462,7 +1468,11 @@ fn push_characters(
         let badge =
             crate::display::Badge::new((anchor, layout.text_area()), agent, &namesakes, theme);
         let badge = match text {
-            crate::look::WorldText::BakedLarge => badge.enlarged(agent, theme),
+            crate::look::WorldText::BakedLarge => {
+                let mut badge = badge.enlarged(agent, theme);
+                badge.at = clear_of_board(&badge, layout, pen);
+                badge
+            }
             _ => badge,
         };
         let run = badge.run();
@@ -1473,6 +1483,31 @@ fn push_characters(
         ));
     }
     carried
+}
+
+/// Where `badge`, a large one, hangs to cover nothing of the board and to end
+/// inside the picture.
+fn clear_of_board(
+    badge: &crate::display::Badge,
+    layout: &crate::layout::SceneLayout,
+    pen: Pen,
+) -> crate::layout::Point {
+    let (board, _) = layout.board_panel_for(crate::look::WorldText::BakedLarge);
+    let mut at = badge.at;
+    let plate = run_box(&badge.run(), pen);
+    at.x -= plate.right().saturating_sub(layout.buf_w).min(at.x);
+    let plate = run_box(
+        &crate::display::Badge {
+            at,
+            ..badge.clone()
+        }
+        .run(),
+        pen,
+    );
+    if plate.overlaps(board) {
+        at.y += board.bottom() - plate.y;
+    }
+    at
 }
 
 /// `c`'s effects riding `head`, on the grid of the frame `key` draws at `scale`, in `inks`.

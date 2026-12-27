@@ -792,13 +792,12 @@ pub(crate) fn step_floor(
         world.now,
     );
     let (motion, now) = (world.conditions.motion, world.now);
-    let roll = match world.scene.brief() {
-        Some(brief) => crate::neon_sign::brief_roll(brief, motion, now),
-        None => {
-            let counts = crate::tally::scene_stats(world.scene.scene());
-            crate::neon_sign::next_roll(counts, motion, now)
-        }
-    };
+    let brief = world.scene.brief();
+    let counts = crate::tally::scene_stats(world.scene.scene());
+    let roll = (brief.is_none())
+        .then(|| crate::neon_sign::next_roll(counts, motion, now))
+        .flatten();
+    let page_at = brief.and_then(|brief| crate::neon_sign::brief_turns_at(brief, now));
     let rolling = roll.as_ref().is_some_and(|roll| roll.contains(&world.now));
     fctx.off_beat = rolling
         || crate::signals::moves(&frame, world.now)
@@ -814,7 +813,10 @@ pub(crate) fn step_floor(
         || frame.desks.iter().any(|desk| desk.sheet_fall.is_some())
         || frame.pet.as_ref().is_some_and(|pet| pet.hearts_rise);
     let rolls_at = roll.filter(|_| !rolling).map(|roll| roll.start);
-    fctx.next_change = frame.next_change.into_iter().chain(rolls_at).min();
+    fctx.next_change = (frame.next_change.into_iter())
+        .chain(rolls_at)
+        .chain(page_at)
+        .min();
     Some(SteppedFloor { layout, frame })
 }
 
@@ -1321,6 +1323,8 @@ pub fn project_floor_scene(scene: &SceneState, floor_idx: usize) -> FloorScene {
     s.today = scene.today;
     s.signals = Arc::clone(&scene.signals);
     s.clone_zones_from(scene, floor_idx);
+    let brief = (*scene.signals != Default::default())
+        .then(|| crate::brief::Brief::of(scene).with_tasks_of(&s));
     FloorScene {
         scene: s,
         floor_place: FloorPlace {
@@ -1328,7 +1332,7 @@ pub fn project_floor_scene(scene: &SceneState, floor_idx: usize) -> FloorScene {
             floors: num_floors(scene).max(floor_idx + 1),
         },
         floor_seed: floor_seed(floor_idx),
-        brief: (*scene.signals != Default::default()).then(|| crate::brief::Brief::of(scene)),
+        brief,
     }
 }
 

@@ -33,7 +33,7 @@ const VISIT_DELAY_MS: u64 = 2_000;
 /// How old a message may be for its writer to still set off about it.
 const TALK_FRESH_MS: u64 = 30_000;
 /// How long a visitor stands at a desk.
-const VISIT_STAY_MS: u64 = 6_000;
+const VISIT_STAY_MS: u64 = 8_000;
 /// How long somebody back from an errand stays put before the next.
 const REST_MS: u64 = 60_000;
 /// The span whose messages make a group.
@@ -317,6 +317,15 @@ impl<'a> Floor<'a> {
 /// Decide who sets off, who is called back and what is said, before the step
 /// draws anybody.
 pub(crate) fn plan(floor: Floor<'_>, walks: &mut Walks, planner: &mut Planner<'_>) {
+    // Where the errands are real, a stroll for its own sake reads as one: nobody
+    // takes any.
+    if *floor.signals() != Signals::default() {
+        for walk in walks.values_mut() {
+            if walk.wander.phase == WanderPhase::Seated {
+                walk.wander.phase_started_at = floor.now;
+            }
+        }
+    }
     if floor.signals().talks.is_empty() && walks.values().all(|w| w.errand.is_none()) {
         return;
     }
@@ -337,17 +346,6 @@ pub(crate) fn plan(floor: Floor<'_>, walks: &mut Walks, planner: &mut Planner<'_
         call_meeting(floor, group, walks, planner);
     }
     visit(floor, &recent, &groups, walks, planner);
-    // Somebody spoken to doesn't wander off meanwhile.
-    let hosts: Vec<AgentId> = (walks.values())
-        .filter_map(|w| w.errand.as_ref()?.visits())
-        .collect();
-    for host in hosts {
-        if let Some(walk) = walks.get_mut(&host)
-            && walk.wander.phase == WanderPhase::Seated
-        {
-            walk.wander.phase_started_at = floor.now;
-        }
-    }
 }
 
 /// Send home, from where it is, everybody whose errand lost its reason.

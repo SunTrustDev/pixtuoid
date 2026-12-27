@@ -578,13 +578,8 @@ pub fn build_board(
 
 /// The board of an office whose host has signals of it. Its first line always
 /// says whether anybody needs the user; the two under it take turns: how the
-/// office does, then what each session is on.
-fn brief_board(
-    brief: &Brief,
-    signals: &Signals,
-    motion: crate::anim::Motion,
-    now: SystemTime,
-) -> BoardModel {
+/// office does, then what each session of the floor shown is on.
+fn brief_board(brief: &Brief, signals: &Signals, now: SystemTime) -> BoardModel {
     let cells = usize::from(crate::layout::NEON_PANEL_INNER_W);
     let ms = crate::anim::epoch_ms(now);
     let brand = match brief.next(ms) {
@@ -604,17 +599,7 @@ fn brief_board(
         0 => [brief_work(brief, cells), vec![brief_shipped(signals, now)]],
         nth => brief_task(&brief.tasks[nth - 1], cells),
     };
-    let nth = ms / PAGE_MS;
-    let [mood, context] = match brief_roll(brief, motion, now) {
-        Some(roll) if roll.contains(&now) => {
-            let since_ms = crate::anim::elapsed_ms(now, roll.start);
-            let (from, to) = (page(nth), page(nth + 1));
-            std::array::from_fn(|row| {
-                flap_roll(&flap_cells(&from[row]), &flap_cells(&to[row]), since_ms)
-            })
-        }
-        _ => page(nth),
-    };
+    let [mood, context] = page(ms / PAGE_MS);
     BoardModel {
         brand,
         star: Vec::new(),
@@ -623,21 +608,16 @@ fn brief_board(
     }
 }
 
-/// How long a page of the briefing stays, its roll into the next included.
-const PAGE_MS: u64 = 7_000;
+/// How long a page of the briefing stays. One gives way to the next at once:
+/// letters rolling into others read as neither.
+const PAGE_MS: u64 = 5_000;
 
-/// When the briefing's page at `now` rolls into the next; `None` where it has
-/// one alone, or nothing moves.
-pub(crate) fn brief_roll(
-    brief: &Brief,
-    motion: crate::anim::Motion,
-    now: SystemTime,
-) -> Option<std::ops::Range<SystemTime>> {
-    motion.pace().filter(|_| !brief.tasks.is_empty())?;
-    let end = (crate::anim::epoch_ms(now) / PAGE_MS + 1) * PAGE_MS;
-    let long = flap_roll_ms(usize::from(crate::layout::NEON_PANEL_INNER_W));
-    let at = |ms| SystemTime::UNIX_EPOCH + std::time::Duration::from_millis(ms);
-    Some(at(end - long)..at(end))
+/// When the briefing's page at `now` gives way to the next; `None` where it has
+/// one alone.
+pub(crate) fn brief_turns_at(brief: &Brief, now: SystemTime) -> Option<SystemTime> {
+    let next = (crate::anim::epoch_ms(now) / PAGE_MS + 1) * PAGE_MS;
+    (!brief.tasks.is_empty())
+        .then(|| SystemTime::UNIX_EPOCH + std::time::Duration::from_millis(next))
 }
 
 fn brief_shipped(signals: &Signals, now: SystemTime) -> BoardSegment {
@@ -759,7 +739,7 @@ pub(crate) fn wall_board(
     now: SystemTime,
 ) -> BoardModel {
     if let Some(brief) = drawn.brief() {
-        return brief_board(brief, &drawn.scene().signals, motion, now);
+        return brief_board(brief, &drawn.scene().signals, now);
     }
     let place = drawn.floor_place();
     let drawn = drawn.scene();
@@ -1625,16 +1605,16 @@ mod tests {
         );
     }
 
-    /// The first line stays while the pages under it take turns, each held, and
-    /// one task's text broken between words.
+    /// The first line stays while the pages under it take turns, of the floor
+    /// shown alone, one task's text broken between words.
     #[test]
-    fn a_briefing_pages_through_what_each_session_is_on() {
+    fn a_briefing_pages_through_what_the_floor_is_on() {
         let on = |task: &str| AgentSignals {
             task: Some(task.to_owned()),
             ..waits(WaitKind::Agent, 1, false)
         };
         let page = |nth: u64| {
-            let start = crate::anim::epoch_ms(at_noon()).next_multiple_of(PAGE_MS * 3);
+            let start = crate::anim::epoch_ms(at_noon()).next_multiple_of(PAGE_MS * 2);
             let at = start + nth * PAGE_MS;
             let tasks = [
                 on("Improve worlds, flight, landing, shooting and everything else"),
@@ -1651,7 +1631,6 @@ mod tests {
         assert_eq!(daniel[0], top);
         assert!(daniel[1].starts_with("Daniel"), "{daniel:?}");
         assert!(daniel[2].ends_with('\u{2026}'), "{daniel:?}");
-        assert_eq!(page(2), [top, "M2Core: Merge W3.5 with shop", "window fix"]);
-        assert_eq!(page(3), page(0));
+        assert_eq!(page(2), page(0), "M2Core is on another floor");
     }
 }
