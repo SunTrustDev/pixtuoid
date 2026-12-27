@@ -244,6 +244,8 @@ pub enum Doing {
     Work,
     /// It waits for a job, a helper or a message.
     Wait,
+    /// It waits for nothing: what [`Wait::idle`] marks live.
+    Stuck,
     /// It waits for the user.
     User,
     /// It has nothing to do.

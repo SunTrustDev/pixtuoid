@@ -76,17 +76,18 @@ const fn secs(n: u64) -> Duration {
 
 #[test]
 fn an_agents_state_follows_its_spans() {
-    use Doing::{Idle, User, Wait, Work};
+    use Doing::{Idle, Stuck, User, Wait, Work};
     let spans = [
         (0, 60, Work),
         (60, 120, Wait),
-        (120, 180, User),
-        (180, 240, Idle),
-        (240, 300, Work),
+        (120, 180, Stuck),
+        (180, 240, User),
+        (240, 300, Idle),
+        (300, 360, Work),
     ];
-    let mut replay = Replay::new(day(5, vec![agent("a", &spans)]), DESKS, t0(), LENGTH);
-    // The idle hour is skipped to a second, the four others share the rest.
-    let hour = (LENGTH - secs(1)) / 4;
+    let mut replay = Replay::new(day(6, vec![agent("a", &spans)]), DESKS, t0(), LENGTH);
+    // The idle hour is skipped to a second, the five others share the rest.
+    let hour = (LENGTH - secs(1)) / 5;
     let working =
         |scene: &SceneState| matches!(scene.agents[&id("a")].state, ActivityState::Running { .. });
     let wait = |scene: &SceneState| {
@@ -102,25 +103,33 @@ fn an_agents_state_follows_its_spans() {
     assert!(working(scene) && first.kind == WaitKind::Agent);
     let now = t0() + hour * 2 - FRAME;
     let scene = replay.advance(now);
-    let last = wait(scene).expect("it still waits");
-    let waited = Duration::from_millis(epoch_ms(now) - last.since_ms);
-    assert!(last.idle, "an hour is for nothing");
+    let long = wait(scene).expect("it still waits");
+    let waited = Duration::from_millis(epoch_ms(now) - long.since_ms);
+    assert!(!long.idle, "an hour's wait may well be for something");
     assert!(
         waited > Duration::from_mins(50) && waited < Duration::from_mins(70),
         "it waited the day's hour, not the replay's seconds: {waited:?}"
     );
 
-    let scene = replay.advance(t0() + hour * 5 / 2);
+    let now = t0() + hour * 3 - FRAME;
+    let scene = replay.advance(now);
+    let stuck = wait(scene).expect("it waits for nothing");
+    let waited = Duration::from_millis(epoch_ms(now) - stuck.since_ms);
+    assert!(working(scene) && stuck.idle);
+    assert!(waited > Duration::from_mins(110), "one wait: {waited:?}");
+
+    let scene = replay.advance(t0() + hour * 7 / 2);
     let slot = &scene.agents[&id("a")];
     assert!(matches!(slot.state, ActivityState::RequiresAction { .. }));
-    let since = slot.state_started_at.duration_since(t0() + hour * 2);
+    let since = slot.state_started_at.duration_since(t0() + hour * 3);
     assert!(since.unwrap_or_default() < FRAME, "on the real clock");
-    assert_eq!(wait(scene).map(|w| w.kind), Some(WaitKind::User));
+    let user = wait(scene).expect("it waits for the user");
+    assert!(user.kind == WaitKind::User && !user.idle);
 
-    let scene = replay.advance(t0() + hour * 3 + secs(1) / 2);
+    let scene = replay.advance(t0() + hour * 4 + secs(1) / 2);
     assert_eq!(scene.agents[&id("a")].state, ActivityState::Idle);
     assert!(wait(scene).is_none());
-    assert!(working(replay.advance(t0() + hour * 7 / 2 + secs(1))));
+    assert!(working(replay.advance(t0() + hour * 9 / 2 + secs(1))));
 }
 
 #[test]
@@ -285,22 +294,22 @@ fn a_busy_second_shows_a_few_talks_between_different_people() {
 
 #[test]
 fn lost_time_is_told_from_work() {
-    use Doing::{Idle, User, Wait, Work};
+    use Doing::{Idle, Stuck, User, Wait, Work};
     let a = agent(
         "a",
         &[
             (0, 60, Work),
-            (60, 64, Wait),
-            (64, 94, User),
-            (94, 200, Idle),
+            (60, 160, Wait),
+            (160, 190, User),
+            (190, 200, Idle),
         ],
     );
-    let mut b = agent("b", &[(0, 10, Work), (10, 100, Wait)]);
+    let mut b = agent("b", &[(0, 10, Work), (10, 100, Stuck)]);
     b.project = "dock".to_owned();
     let replay = Replay::new(day(10, vec![a, b]), DESKS, t0(), LENGTH);
     let summary = &replay.summary;
     let total = summary.total;
-    assert_eq!(total.work, 74 * MINUTE, "a short wait is part of the work");
+    assert_eq!(total.work, 70 * MINUTE, "a wait isn't work");
     assert_eq!((total.user, total.nothing), (30 * MINUTE, 90 * MINUTE));
     assert_eq!(summary.projects["ship"].lost(), 30 * MINUTE);
     assert_eq!(summary.slowest(), Some(("dock", 90 * MINUTE)));

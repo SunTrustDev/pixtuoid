@@ -29,7 +29,7 @@ mod time_map;
 mod toll;
 
 use time_map::TimeMap;
-use toll::{LONG_WAIT, Mix, Summary};
+use toll::{Mix, Summary};
 
 #[cfg(test)]
 mod tests;
@@ -52,6 +52,10 @@ const TOLD_FOR: Duration = Duration::from_secs(10);
 /// How many of the latest wins stay among the signals.
 const WINS_KEPT: usize = 32;
 
+/// The steps of the day a wait is told in: told anew every frame, it would seem
+/// to begin at another time in each.
+const WAIT_STEP: Duration = Duration::from_mins(5);
+
 /// Something that happens in the day.
 #[derive(Debug, Clone, Copy)]
 enum Event {
@@ -72,7 +76,7 @@ struct Turn {
     doing: Doing,
     /// Since when in the day.
     from_ms: u64,
-    /// What a [`Doing::Wait`] is for.
+    /// What a [`Doing::Wait`] is for, or a [`Doing::Stuck`] was.
     wait: WaitKind,
 }
 
@@ -80,11 +84,13 @@ struct Turn {
 #[derive(Debug)]
 struct Waiting {
     kind: WaitKind,
+    /// Whether it is for nothing.
+    idle: bool,
     /// Since when in the day.
     from_ms: u64,
     /// Since when on the real clock.
     shown_ms: u64,
-    /// How many [`LONG_WAIT`]s of the day it was last told as; `None` before.
+    /// How many [`WAIT_STEP`]s it was last told as; `None` before.
     told: Option<u64>,
 }
 
@@ -279,7 +285,9 @@ impl Replay {
                     return;
                 };
                 let state = match turn.doing {
-                    Doing::Work | Doing::Wait => ActivityState::Running { item: None },
+                    Doing::Work | Doing::Wait | Doing::Stuck => {
+                        ActivityState::Running { item: None }
+                    }
                     Doing::User => ActivityState::RequiresAction { reason: None },
                     Doing::Idle => ActivityState::Idle,
                 };
@@ -289,16 +297,23 @@ impl Replay {
                 }
                 slot.last_event_at = at;
                 let kind = match turn.doing {
-                    Doing::Wait => Some(turn.wait),
+                    Doing::Wait | Doing::Stuck => Some(turn.wait),
                     Doing::User => Some(WaitKind::User),
                     Doing::Work | Doing::Idle => None,
                 };
+                // A wait that comes to be for nothing began when it did.
+                let (from_ms, shown_ms) = (self.waits.get(&id))
+                    .filter(|before| before.kind != WaitKind::User && turn.doing != Doing::User)
+                    .map_or((turn.from_ms, at_ms), |before| {
+                        (before.from_ms, before.shown_ms)
+                    });
                 self.stop_waiting(id);
                 if let Some(kind) = kind {
                     let wait = Waiting {
                         kind,
-                        from_ms: turn.from_ms,
-                        shown_ms: at_ms,
+                        idle: turn.doing == Doing::Stuck,
+                        from_ms,
+                        shown_ms,
                         told: None,
                     };
                     self.waits.insert(id, wait);
@@ -394,10 +409,9 @@ impl Replay {
         }
 
         let moment = self.map.day(self.elapsed);
-        let long = u64::try_from(LONG_WAIT.as_millis()).unwrap_or(u64::MAX);
+        let step = u64::try_from(WAIT_STEP.as_millis()).unwrap_or(u64::MAX);
         for (id, wait) in &mut self.waits {
-            // In steps, or a wait would begin at another time every frame.
-            let steps = moment.saturating_sub(wait.from_ms) / long;
+            let steps = moment.saturating_sub(wait.from_ms) / step;
             if wait.told.replace(steps) == Some(steps) {
                 continue;
             }
@@ -405,8 +419,8 @@ impl Replay {
                 kind: wait.kind,
                 // As long ago as it waited in the day: what a wait looks like
                 // grows with the hours, not with the seconds they show in.
-                since_ms: wait.shown_ms.saturating_sub(steps * long),
-                idle: wait.kind != WaitKind::User && steps > 0,
+                since_ms: wait.shown_ms.saturating_sub(steps * step),
+                idle: wait.idle,
             };
             let told = AgentSignals {
                 wait: Some(wait),
@@ -503,7 +517,7 @@ fn turns<'a>(
                 continue;
             }
             held_until = at + STATE_HELD;
-            let runs = doing == Doing::Wait
+            let runs = matches!(doing, Doing::Wait | Doing::Stuck)
                 && (day.runs.iter()).any(|run| {
                     run.agent == agent.id
                         && run.started_ms < span.end

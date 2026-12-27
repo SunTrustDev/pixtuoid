@@ -240,7 +240,7 @@ fn spans(from: u64, to: u64, longest: u64, dice: &mut impl FnMut(u64) -> u64) ->
         let (doing, lasts) = if works {
             (Doing::Work, 10 + dice(30))
         } else {
-            let doing = [Doing::Wait, Doing::User, Doing::Wait][dice(3) as usize];
+            let doing = [Doing::Wait, Doing::User, Doing::Stuck][dice(3) as usize];
             (doing, 2 + dice(longest * 2))
         };
         let end = (at + lasts).min(to);
