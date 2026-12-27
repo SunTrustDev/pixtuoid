@@ -54,8 +54,8 @@ async function follow() {
 }
 void follow();
 
-// The tour: the whole company, then every floor with somebody, longer where an
-// agent waits for the user.
+// The tour: every floor with somebody, longer where an agent waits for the user.
+// The building stays until the remote leaves it.
 let leave = 0;
 function tour(now: number) {
   if (office.day_shown()) {
@@ -64,18 +64,11 @@ function tour(now: number) {
     else if (now >= leave) office.stop_day();
     return;
   }
-  if (now < leave) return;
+  if (office.building_shown() || now < leave) return;
   office.let_go();
   const floors: { floor: number; projects: { waiting: number }[] }[] = JSON.parse(office.directory());
   if (floors.length === 0) return;
   const at = floors.findIndex((row) => row.floor === office.floor());
-  // From the top floor down, and out to the whole company after the last.
-  if (!office.building_shown() && floors.length > 1 && at === floors.length - 1) {
-    office.show_building(true);
-    leave = now + 20_000;
-    return;
-  }
-  office.show_building(false);
   const next = floors[(at + 1) % floors.length]!;
   if (next.floor !== office.floor()) office.go_to(next.floor, now);
   leave = now + (next.projects.some((p) => p.waiting > 0) ? 30_000 : 14_000);

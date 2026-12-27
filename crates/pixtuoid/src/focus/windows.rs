@@ -14,8 +14,9 @@ use windows_sys::Win32::System::Diagnostics::ToolHelp::{
 };
 use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetForegroundWindow, GetWindowThreadProcessId, IsIconic, IsWindowVisible, MSG,
-    PM_NOREMOVE, PeekMessageW, SW_RESTORE, SetForegroundWindow, ShowWindow, WM_USER,
+    EnumWindows, GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId, IsIconic,
+    IsWindowVisible, MSG, PM_NOREMOVE, PeekMessageW, SW_RESTORE, SetForegroundWindow, ShowWindow,
+    WM_USER,
 };
 
 use super::ProcessTable;
@@ -149,7 +150,23 @@ fn environment(_pid: i32) -> Option<String> {
     None
 }
 
-/// The first visible top-level window owned by `pid`, via `EnumWindows`.
+/// Whether `hwnd` is the stand-in ConPTY gives a console program that asks for
+/// its console's window (<https://github.com/microsoft/terminal/pull/12799>). It
+/// says it is visible, belongs to the shell, and shows nothing.
+fn is_pseudoconsole(hwnd: HWND) -> bool {
+    let mut class = [0u16; 32];
+    // SAFETY: a window handle, and a buffer of the length passed.
+    let len = unsafe { GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32) };
+    let name = class.get(..usize::try_from(len).unwrap_or(0));
+    name.is_some_and(|name| {
+        name.iter()
+            .copied()
+            .eq("PseudoConsoleWindow".encode_utf16())
+    })
+}
+
+/// The first visible top-level window owned by `pid` that shows something, via
+/// `EnumWindows`.
 fn top_level_window_of(pid: i32) -> Option<HWND> {
     struct Search {
         pid: u32,
@@ -162,7 +179,8 @@ fn top_level_window_of(pid: i32) -> Option<HWND> {
         // SAFETY: hwnd comes from EnumWindows; owner is our own out-param.
         unsafe { GetWindowThreadProcessId(hwnd, &mut owner) };
         // SAFETY: hwnd comes from EnumWindows, live for the callback.
-        if owner == search.pid && unsafe { IsWindowVisible(hwnd) } != 0 {
+        let visible = owner == search.pid && unsafe { IsWindowVisible(hwnd) } != 0;
+        if visible && !is_pseudoconsole(hwnd) {
             search.hwnd = Some(hwnd);
             return 0; // stop enumeration
         }
