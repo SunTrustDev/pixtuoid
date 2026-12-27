@@ -75,6 +75,7 @@ pub mod nameplate;
 pub mod neon_sign;
 pub(crate) mod outside;
 pub mod screen;
+pub(crate) mod signals;
 #[cfg(test)]
 mod site;
 #[doc(hidden)]

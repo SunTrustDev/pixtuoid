@@ -795,6 +795,7 @@ pub(crate) fn step_floor(
     );
     let rolling = roll.as_ref().is_some_and(|roll| roll.contains(&world.now));
     fctx.off_beat = rolling
+        || crate::signals::moves(&frame, world.now)
         || frame
             .poses
             .values()
@@ -1305,6 +1306,7 @@ pub fn project_floor_scene(scene: &SceneState, floor_idx: usize) -> FloorScene {
         s.clone_daemons_from(scene);
     }
     s.today = scene.today;
+    s.signals = Arc::clone(&scene.signals);
     s.clone_zones_from(scene, floor_idx);
     FloorScene {
         scene: s,

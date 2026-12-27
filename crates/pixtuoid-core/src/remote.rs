@@ -906,6 +906,11 @@ impl RemoteOffice {
         &self.scene
     }
 
+    /// Take what the server told beside its lines, by [`crate::signals`].
+    pub fn set_signals(&mut self, signals: crate::signals::Signals) {
+        self.scene.signals = std::sync::Arc::new(signals);
+    }
+
     /// The machine the last line came from; `None` before the first.
     pub fn machine(&self) -> Option<&Machine> {
         self.machine.as_ref()

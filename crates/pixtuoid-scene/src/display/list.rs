@@ -340,6 +340,7 @@ pub(crate) fn fingerprint(kind: &PieceKind) -> u64 {
         PieceKind::Window { ref view, frame } => (view, frame).hash(&mut h),
         PieceKind::Hung { at, sprite } => (at, sprite).hash(&mut h),
         PieceKind::Effect(riding) => riding.hash(&mut h),
+        PieceKind::Stamp(ref stamp) => stamp.hash(&mut h),
     }
     h.finish()
 }
@@ -381,6 +382,7 @@ impl PieceKind {
     /// How it takes the room's light.
     pub(crate) fn emits(&self) -> Emits<'_> {
         match self {
+            PieceKind::Stamp(stamp) if stamp.glows() => Emits::Emissive,
             PieceKind::Window { view, .. } => Emits::Pane(view),
             PieceKind::Neon { .. } | PieceKind::Text { .. } => Emits::Emissive,
             PieceKind::Desk { .. }
@@ -397,6 +399,7 @@ impl PieceKind {
             | PieceKind::Table { .. }
             | PieceKind::Character { .. }
             | PieceKind::Effect(_)
+            | PieceKind::Stamp(_)
             | PieceKind::Clock { .. } => Emits::Lit,
         }
     }
@@ -519,6 +522,8 @@ pub(crate) enum PieceKind {
     },
     /// An effect riding on the figure pushed beside it.
     Effect(crate::display::effects::Riding),
+    /// Art a [signal](crate::signals) draws, where it says.
+    Stamp(crate::signals::Stamp),
     /// A line of text over everything it meets.
     Text {
         run: super::TextRun,

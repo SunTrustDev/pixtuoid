@@ -592,6 +592,7 @@ pub(crate) fn ground_shadow(
         | PieceKind::Neon { .. }
         | PieceKind::Clock { .. }
         | PieceKind::Effect(_)
+        | PieceKind::Stamp(_)
         | PieceKind::Text { .. } => None,
         PieceKind::Character {
             ref figure,
@@ -733,6 +734,14 @@ fn collect_pieces(
         push_fixture(fixture, inputs, &carried, &mut order);
     }
     wall_segments(layout, crate::glass::WallTrim::of(office.theme), &mut order);
+    crate::signals::push(
+        &crate::signals::View {
+            frame,
+            office,
+            timing: moment.timing,
+        },
+        &mut order,
+    );
     (order, host_text)
 }
 

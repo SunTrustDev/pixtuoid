@@ -256,6 +256,8 @@ pub struct SimFrame {
     pub(crate) floor_place: FloorPlace,
     /// The desks each project holds on it.
     pub(crate) zones: Vec<pixtuoid_core::state::Zone>,
+    /// What the whole office's agents are really doing.
+    pub(crate) signals: std::sync::Arc<pixtuoid_core::signals::Signals>,
     /// The tick's agent snapshot — placements index into it, paint borrows
     /// from it.
     pub agents: Vec<AgentSlot>,
@@ -439,6 +441,7 @@ pub(crate) fn sim_step(stores: &mut SimStores<'_>, inputs: SimInputs<'_>) -> Sim
     SimFrame {
         floor_place: floor_scene.floor_place(),
         zones: scene.zones().to_vec(),
+        signals: std::sync::Arc::clone(&scene.signals),
         agents,
         poses,
         seated_agents,

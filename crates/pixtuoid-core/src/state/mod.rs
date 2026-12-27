@@ -675,6 +675,10 @@ pub struct SceneState {
     /// [`counting`](reducer::Reducer::counting); `None` while its day has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub today: Option<Today>,
+    /// What its agents are really doing, which no wire of ours carries: a
+    /// local page is told them beside the scene.
+    #[serde(skip)]
+    pub signals: Arc<crate::signals::Signals>,
 }
 
 impl SceneState {
@@ -809,6 +813,7 @@ impl SceneState {
             zones: Vec::new(),
             daemons: DaemonRoster::default(),
             today: None,
+            signals: Arc::default(),
         }
     }
 

@@ -827,6 +827,7 @@ pub(crate) fn empty_frame(layout: &SceneLayout) -> SimFrame {
     SimFrame {
         floor_place: crate::floor::FloorPlace::at(0, 1),
         zones: Vec::new(),
+        signals: Default::default(),
         agents: Vec::new(),
         poses: std::collections::HashMap::new(),
         seated_agents: std::collections::HashMap::new(),
@@ -1073,6 +1074,7 @@ pub(crate) fn kind_name(kind: &PieceKind) -> &'static str {
         PieceKind::Window { .. } => "window",
         PieceKind::Hung { .. } => "hung decor",
         PieceKind::Effect(_) => "effect",
+        PieceKind::Stamp(_) => "stamp",
         PieceKind::Text { .. } => "text",
         PieceKind::DeskProp(_) => "desk prop",
         PieceKind::Creature { .. } => "creature",

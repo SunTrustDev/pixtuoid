@@ -391,6 +391,7 @@ fn mark(
         | PieceKind::Table { .. }
         | PieceKind::Character { .. }
         | PieceKind::Effect(_)
+        | PieceKind::Stamp(_)
         | PieceKind::Neon { .. }
         | PieceKind::Clock { .. }
         | PieceKind::Text { .. } => false,
@@ -637,6 +638,7 @@ fn paint_piece(
             paint_creature(at, art, degraded, pack, scale, buf);
         }
         PieceKind::Effect(ref riding) => riding.paint(buf),
+        PieceKind::Stamp(ref stamp) => stamp.paint(Pen::for_pack(scale, pack), buf),
         PieceKind::Character {
             ref figure,
             chair,

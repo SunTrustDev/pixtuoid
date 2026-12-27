@@ -54,6 +54,7 @@ pub mod harness;
 pub mod id;
 pub mod platform;
 pub mod remote;
+pub mod signals;
 /// The source/decoder seam — the `Source` trait, per-CLI transcript/hook
 /// decoders, listeners, and the `SourceManager`.
 pub mod source;

@@ -1692,6 +1692,7 @@ fn empty_frame(layout: &SceneLayout) -> SimFrame {
     SimFrame {
         floor_place: crate::floor::FloorPlace::at(0, 1),
         zones: Vec::new(),
+        signals: Default::default(),
         agents: Vec::new(),
         poses: HashMap::new(),
         seated_agents: HashMap::new(),

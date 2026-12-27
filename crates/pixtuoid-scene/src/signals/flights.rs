@@ -1,0 +1,15 @@
+//! Messages on their way: a paper plane from who wrote to who reads.
+
+use std::time::SystemTime;
+
+use super::View;
+use crate::display::{PieceKind, Span};
+use crate::sim::SimFrame;
+
+/// Queue this family's pieces.
+pub(crate) fn push(_view: &View<'_>, _order: &mut Vec<(Span, PieceKind)>) {}
+
+/// Whether it moves between beats at `now`.
+pub(crate) fn moves(_frame: &SimFrame, _now: SystemTime) -> bool {
+    false
+}
