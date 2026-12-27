@@ -15,6 +15,22 @@ use serde::{Deserialize, Serialize};
 
 use crate::id::AgentId;
 
+#[cfg(feature = "native")]
+mod commands;
+#[cfg(feature = "native")]
+mod day;
+#[cfg(feature = "native")]
+mod fold;
+#[cfg(feature = "native")]
+mod native;
+#[cfg(feature = "native")]
+mod omp;
+
+#[cfg(feature = "native")]
+pub use day::day;
+#[cfg(feature = "native")]
+pub use native::watch;
+
 /// How many characters of a message, a command or a title are kept.
 pub const TEXT_MAX: usize = 120;
 
@@ -252,4 +268,25 @@ pub enum Doing {
     User,
     /// It has nothing to do.
     Idle,
+}
+
+/// `text` as the one line a signal keeps of it.
+#[cfg(feature = "native")]
+fn one_line(text: &str) -> String {
+    let mut line = String::new();
+    for word in text.split_whitespace() {
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        // One past the cut shows that there is one.
+        line.extend(word.chars().filter(|c| !c.is_control()).take(TEXT_MAX + 1));
+        // Past any cut the rest needn't be read.
+        if line.len() > TEXT_MAX * char::MAX_LEN_UTF8 {
+            break;
+        }
+    }
+    if line.chars().count() > TEXT_MAX {
+        line = crate::source::decoder::ellipsize(&line, TEXT_MAX - 1);
+    }
+    line
 }
