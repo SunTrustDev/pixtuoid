@@ -147,6 +147,26 @@ fn fold_confirms_an_exit_only_after_a_sustained_miss() {
     assert!(ladder.fold(&snap(&[]), t0 + span * 2).exits.is_empty());
 }
 
+/// A session over before the first look ends as well, once, and can come back.
+#[test]
+fn fold_ends_a_session_first_seen_closed_once() {
+    let span = Duration::from_secs(60);
+    let mut ladder = ProbeLadder::new(span);
+    let t0 = Instant::now();
+    let closed = || {
+        let mut snap = snap(&[]);
+        snap.mark_closed("sess".to_string());
+        snap
+    };
+    assert!(ladder.fold(&closed(), t0).exits.is_empty());
+    assert_eq!(ladder.fold(&closed(), t0 + span).exits, ["sess"]);
+    assert!(ladder.fold(&closed(), t0 + span * 2).exits.is_empty());
+    assert!(ladder.fold(&closed(), t0 + span * 3).exits.is_empty());
+    ladder.fold(&snap(&[("sess", 1)]), t0 + span * 4);
+    ladder.fold(&closed(), t0 + span * 5);
+    assert_eq!(ladder.fold(&closed(), t0 + span * 6).exits, ["sess"]);
+}
+
 #[test]
 fn fold_reappearance_cancels_a_pending_miss_window() {
     let span = Duration::from_secs(60);

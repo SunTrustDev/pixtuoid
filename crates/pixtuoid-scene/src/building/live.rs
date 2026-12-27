@@ -10,8 +10,9 @@ use pixtuoid_core::{AgentId, SceneState};
 use super::ink::{
     GLYPH_W, LINE, LINE_H, Rect, boxed, drawn, fill, outlined, ring, stamp, text_w, write,
 };
-use super::plan::{BAND_H, BASEMENT_H, MORE_W, Plan, Room, SHAFT_W, SLAB_H, Stature, hue_of};
+use super::plan::{BAND_H, BASEMENT_H, MORE_W, Plan, Room, SHAFT_W, SLAB_H, Stature};
 use crate::anim::Easing;
+use crate::brief::hue_of;
 use crate::signals::art;
 use crate::signals::rooms::{Rack, rack, trophy};
 use crate::sprite::{Frame, Rgb, RgbBuffer};

@@ -221,6 +221,7 @@ impl Source for OmpSource {
 /// is not checked, so a long-lived bun tool reading an OLD
 /// transcript vouches for it: an accepted intermittent resurrection, reaped
 /// again once the fd closes.
+#[cfg(not(windows))]
 pub(crate) fn live_omp_session_ids(sessions_root: &Path) -> Option<ProbeSnapshot> {
     ProbeSnapshot::from_open_fds(
         sessions_root,
@@ -230,9 +231,125 @@ pub(crate) fn live_omp_session_ids(sessions_root: &Path) -> Option<ProbeSnapshot
     )
 }
 
+/// [`live_omp_session_ids`] on Windows, which lists no process's open files but
+/// says who holds a given one: each session's own transcript is asked about, and
+/// its subagents go with it.
+#[cfg(windows)]
+pub(crate) fn live_omp_session_ids(sessions_root: &Path) -> Option<ProbeSnapshot> {
+    held_sessions(sessions_root, |pid| {
+        crate::win32::program_of(pid).is_some_and(|name| ["bun", "omp"].contains(&&*name))
+    })
+}
+
+/// How long ago a session last wrote for it to be asked about, unless it was
+/// open at the last look.
+#[cfg(windows)]
+const ASKED_WITHIN: std::time::Duration = std::time::Duration::from_hours(3 * 24);
+/// How long ago for one that is closed to still be on show anywhere.
+#[cfg(windows)]
+const SHOWN_WITHIN: std::time::Duration = std::time::Duration::from_hours(1);
+/// How many are asked about at once: Windows takes a tenth of a second for each.
+#[cfg(windows)]
+const ASKED_AT_ONCE: usize = 8;
+
+#[cfg(windows)]
+fn held_sessions(root: &Path, is_omp: impl Fn(i32) -> bool + Sync) -> Option<ProbeSnapshot> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, PoisonError};
+    use std::time::SystemTime;
+
+    /// What the last look found of a transcript: when it had been written to,
+    /// and who held it.
+    type Seen = HashMap<PathBuf, (SystemTime, Vec<i32>)>;
+    static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
+
+    let projects = match std::fs::read_dir(root) {
+        Ok(projects) => projects,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(ProbeSnapshot::default()),
+        Err(_) => return None,
+    };
+    let now = SystemTime::now();
+    let age = |at: SystemTime| now.duration_since(at).unwrap_or_default();
+    let mut seen = SEEN.lock().unwrap_or_else(PoisonError::into_inner);
+    let seen = seen.get_or_insert_default();
+    let mut asked: Vec<(PathBuf, SystemTime)> = Vec::new();
+    for project in projects.flatten() {
+        for file in std::fs::read_dir(project.path())
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let path = file.path();
+            if path.extension().is_none_or(|ext| ext != "jsonl") {
+                continue;
+            }
+            // Not the folder's own record of it, which lags while it is open.
+            let Ok(written) = std::fs::metadata(&path).and_then(|meta| meta.modified()) else {
+                continue;
+            };
+            let was_open = seen.get(&path).is_some_and(|(_, held)| !held.is_empty());
+            if was_open || age(written) < ASKED_WITHIN {
+                asked.push((path, written));
+            }
+        }
+    }
+    // One closed, and not written to since, is closed still.
+    let is_known = |(path, written): &(PathBuf, SystemTime)| {
+        (seen.get(path)).is_some_and(|(at, held)| held.is_empty() && at == written)
+    };
+    let new: Vec<_> = asked.iter().filter(|file| !is_known(file)).collect();
+    let found: Vec<_> = std::thread::scope(|scope| {
+        let is_omp = &is_omp;
+        let share = new.len().div_ceil(ASKED_AT_ONCE).max(1);
+        let looks: Vec<_> = (new.chunks(share))
+            .map(|files| {
+                scope.spawn(move || {
+                    let held = |(path, _): &&(PathBuf, SystemTime)| {
+                        let pids = crate::win32::holders_of(path)?;
+                        Some(
+                            pids.into_iter()
+                                .filter(|&pid| is_omp(pid))
+                                .collect::<Vec<_>>(),
+                        )
+                    };
+                    files.iter().map(held).collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        looks
+            .into_iter()
+            .flat_map(|look| look.join().unwrap_or_default())
+            .collect()
+    });
+    // One question Windows can't answer says nothing of anybody.
+    if found.len() != new.len() || found.iter().any(Option::is_none) {
+        return None;
+    }
+    let found: Vec<_> = (new.into_iter().cloned().zip(found.into_iter().flatten())).collect();
+    for ((path, written), held) in found {
+        seen.insert(path, (written, held));
+    }
+    let mut snap = ProbeSnapshot::default();
+    for (path, written) in asked {
+        let id = omp_id_from_path(&crate::source::jsonl::id_path(&path));
+        match seen.get(&path) {
+            Some((_, held)) if !held.is_empty() => {
+                for &pid in held {
+                    snap.bind_pid(id.clone(), pid);
+                }
+            }
+            _ if age(written) < SHOWN_WITHIN => snap.mark_closed(id),
+            _ => {}
+        }
+    }
+    seen.retain(|path, _| path.exists());
+    Some(snap)
+}
+
 /// The per-source RECOGNIZER: a held-open file the row's path rule admits
 /// vouches, so an advisor's transcript never does. The id-space fold is applied
 /// by `from_open_fds`, not here.
+#[cfg(any(not(windows), test))]
 fn omp_recognize(path: &Path) -> bool {
     crate::source::admit::kind_of(path, super::classify_path)
         == crate::source::decoder::PathKind::Session
@@ -370,6 +487,29 @@ mod tests {
         let snap =
             live_omp_session_ids(dir.path()).expect("a healthy system's enumeration must succeed");
         assert!(snap.is_empty());
+    }
+
+    /// An open session is alive, and one closed is told as over, not as unknown.
+    #[cfg(windows)]
+    #[test]
+    fn a_session_is_alive_while_its_transcript_is_held() {
+        let root = tempfile::tempdir().unwrap();
+        let project = root.path().join("-dev-proj");
+        std::fs::create_dir_all(&project).unwrap();
+        let path = project.join(format!("{STEM}.jsonl"));
+        let id = omp_id_from_path(&crate::source::jsonl::id_path(&path));
+        let me = i32::try_from(std::process::id()).unwrap();
+        let open = std::fs::File::create(&path).unwrap();
+        let look = || held_sessions(root.path(), |pid| pid == me).expect("Windows can say");
+        assert_eq!(look().pids(&id), [me]);
+        drop(open);
+        assert!(!look().contains(&id));
+        let again = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap();
+        std::io::Write::write_all(&mut &again, b"{}").unwrap();
+        assert_eq!(look().pids(&id), [me], "taken up again");
     }
 
     /// Miss-only, like codex's: a HIT needs an fd held by a process the probe

@@ -7,9 +7,8 @@ use std::sync::Arc;
 use pixtuoid_core::{AgentId, AgentSlot, SceneState};
 
 use super::ink::{GLYPH_W, Rect};
-use crate::brief::name_of;
+use crate::brief::{hue_of, name_of};
 use crate::display::text::cells;
-use crate::display::zone_hue;
 use crate::nameplate::Nameplate;
 use crate::sprite::Rgb;
 
@@ -338,9 +337,6 @@ impl Room {
     }
 }
 
-/// The colour of whoever works on no project a zone holds.
-const NO_ZONE_HUE: Rgb = Rgb::from_u32(0x8a_90a4);
-
 impl Plan {
     /// The building `scene` fills in a picture `px` big. `span` is the rooms'
     /// width in the last one, which this one keeps while it does.
@@ -495,11 +491,4 @@ fn rooms(
             }
         })
         .collect()
-}
-
-/// The colour of `project`'s zone.
-pub(super) fn hue_of(scene: &SceneState, project: Option<&str>) -> Rgb {
-    (scene.zones().iter())
-        .find(|zone| Some(&*zone.project) == project)
-        .map_or(NO_ZONE_HUE, |zone| zone_hue(zone.hue))
 }

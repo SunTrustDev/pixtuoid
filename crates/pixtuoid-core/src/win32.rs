@@ -20,11 +20,45 @@ pub(crate) fn nul_terminated(s: &OsStr) -> Vec<u16> {
     s.encode_wide().chain(Some(0)).collect()
 }
 
-/// The pid of a process that holds `file` open, as the Restart Manager answers
-/// an installer (<https://learn.microsoft.com/en-us/windows/win32/rstmgr/about-restart-manager>);
-/// `None` where none does, or it can't say.
+/// The pid of the first process that holds `file` open; `None` where none does,
+/// or it can't be told.
 #[cfg(feature = "native")]
 pub(crate) fn holder_of(file: &std::path::Path) -> Option<i32> {
+    holders_of(file)?.first().copied()
+}
+
+/// The name of `pid`'s program, less its folder and extension, in lower case.
+#[cfg(feature = "native")]
+pub(crate) fn program_of(pid: i32) -> Option<String> {
+    use windows_sys::Win32::Foundation::FALSE;
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+        QueryFullProcessImageNameW,
+    };
+    let pid = u32::try_from(pid).ok()?;
+    // SAFETY: takes no pointer; a refusal is the null checked next.
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) };
+    if process.is_null() {
+        return None;
+    }
+    let mut path = [0u16; 1024];
+    let mut len = path.len() as u32;
+    // SAFETY: a live handle, and a buffer of the length passed.
+    let ok = unsafe {
+        QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, path.as_mut_ptr(), &mut len)
+    };
+    // SAFETY: the handle opened above, closed once.
+    unsafe { CloseHandle(process) };
+    let path = path.get(..usize::try_from(len).ok()?).filter(|_| ok != 0)?;
+    let path = std::path::PathBuf::from(String::from_utf16_lossy(path));
+    Some(path.file_stem()?.to_str()?.to_ascii_lowercase())
+}
+
+/// The pids of the processes that hold `file` open, as the Restart Manager answers
+/// an installer (<https://learn.microsoft.com/en-us/windows/win32/rstmgr/about-restart-manager>);
+/// `None` where it can't say.
+#[cfg(feature = "native")]
+pub(crate) fn holders_of(file: &std::path::Path) -> Option<Vec<i32>> {
     use windows_sys::Win32::Foundation::{ERROR_MORE_DATA, ERROR_SUCCESS};
     use windows_sys::Win32::System::RestartManager::{
         CCH_RM_SESSION_KEY, RM_PROCESS_INFO, RmEndSession, RmGetList, RmRegisterResources,
@@ -62,23 +96,28 @@ pub(crate) fn holder_of(file: &std::path::Path) -> Option<i32> {
     if registered != ERROR_SUCCESS {
         return None;
     }
-    let (mut needed, mut count, mut reasons) = (0, 1, 0);
-    let mut holder = RM_PROCESS_INFO::default();
-    // SAFETY: room for the one entry `count` says; the rest are out-parameters.
+    /// More than ever share a file.
+    const HOLDERS: usize = 8;
+    let (mut needed, mut count, mut reasons) = (0, HOLDERS as u32, 0);
+    let mut holders = [RM_PROCESS_INFO::default(); HOLDERS];
+    // SAFETY: room for as many entries as `count` says; the rest are out-parameters.
     let listed = unsafe {
         RmGetList(
             session.0,
             &mut needed,
             &mut count,
-            &mut holder,
+            holders.as_mut_ptr(),
             &mut reasons,
         )
     };
-    // More holders than one is still a holder.
-    let one = matches!(listed, ERROR_SUCCESS | ERROR_MORE_DATA) && count > 0;
-    one.then(|| i32::try_from(holder.Process.dwProcessId).ok())
-        .flatten()
-        .filter(|&pid| pid > 0)
+    // More holders than there is room for are holders still.
+    if !matches!(listed, ERROR_SUCCESS | ERROR_MORE_DATA) {
+        return None;
+    }
+    let pids = (holders.iter().take(count as usize))
+        .filter_map(|holder| i32::try_from(holder.Process.dwProcessId).ok())
+        .filter(|&pid| pid > 0);
+    Some(pids.collect())
 }
 
 /// `process`'s token information of `class`, `u64`-backed so a SID pointer in it

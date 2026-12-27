@@ -493,3 +493,32 @@ fn a_session_with_a_job_to_come_is_not_done() {
     let lead = rig.after(HOUR).agents.remove(&id(LEAD_ID));
     assert_eq!(lead.and_then(|a| a.done_ms), None);
 }
+
+#[test]
+fn a_leads_task_is_its_plans_item_else_its_title() {
+    let mut rig = Rig::new(&["Alpha"]);
+    let task = |rig: &mut Rig, name: &str| {
+        let lead = rig.after(0).agents.remove(&id(name));
+        lead.and_then(|agent| agent.task)
+    };
+    assert_eq!(task(&mut rig, LEAD_ID), None);
+    rig.note(
+        LEAD_ID,
+        What::Titled("\u{f121} UNITY: Fly the ships: again".into()),
+    );
+    assert_eq!(
+        task(&mut rig, LEAD_ID).as_deref(),
+        Some("Fly the ships: again")
+    );
+    rig.turn(LEAD_ID, vec![("p", Tool::Other)]);
+    rig.ended(LEAD_ID, "p", End::Planned(Some("Land\nthem".into())));
+    assert_eq!(task(&mut rig, LEAD_ID).as_deref(), Some("Land them"));
+    assert_eq!(task(&mut rig, "Alpha"), None);
+    rig.ended(LEAD_ID, "p", End::Planned(None));
+    assert_eq!(
+        task(&mut rig, LEAD_ID).as_deref(),
+        Some("Fly the ships: again")
+    );
+    rig.note(LEAD_ID, What::Titled("Note: this".into()));
+    assert_eq!(task(&mut rig, LEAD_ID).as_deref(), Some("Note: this"));
+}

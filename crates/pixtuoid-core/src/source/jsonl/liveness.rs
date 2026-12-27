@@ -23,9 +23,18 @@ pub struct ProbeSnapshot {
     /// when the last of them dies. Many ids may share one pid — one codex
     /// process holds every rollout it has open.
     pids_of: HashMap<String, BTreeSet<i32>>,
+    /// The ids whose transcript nobody holds: over, however lately it was
+    /// written. Only a probe that asks by transcript can tell.
+    closed: HashSet<String>,
 }
 
 impl ProbeSnapshot {
+    /// Record that nobody holds `id`'s transcript.
+    #[cfg(any(windows, test))]
+    pub(crate) fn mark_closed(&mut self, id: String) {
+        self.closed.insert(id);
+    }
+
     /// The ids this probe saw alive.
     #[cfg(test)]
     pub(crate) fn ids(&self) -> impl Iterator<Item = &String> {
@@ -225,6 +234,8 @@ pub(super) struct ProbeLadder {
     /// its bindings and leaves via its last holder's `pid_died` or a confirmed
     /// exit, never by omission — the vouch ladder owns "gone" semantics.
     pid_bindings: HashMap<i32, HashSet<String>>,
+    /// The ids seen closed that were given their exit, which each gets once.
+    closed: HashSet<String>,
 }
 
 /// What one [`ProbeLadder::fold`] decided the imperative shell must DO.
@@ -241,6 +252,7 @@ impl ProbeLadder {
             prev_vouched: HashSet::new(),
             miss_since: HashMap::new(),
             pid_bindings: HashMap::new(),
+            closed: HashSet::new(),
         }
     }
 
@@ -250,6 +262,14 @@ impl ProbeLadder {
     /// snapshots.
     pub(super) fn fold(&mut self, snap: &ProbeSnapshot, now: std::time::Instant) -> ProbeOutcome {
         self.miss_since.retain(|id, _| !snap.contains(id));
+        // One that was over before the first look still has to miss twice: its
+        // process may be between two files.
+        self.closed.retain(|id| snap.closed.contains(id));
+        for id in &snap.closed {
+            if self.closed.insert(id.clone()) {
+                self.prev_vouched.insert(id.clone());
+            }
+        }
         let missing: Vec<String> = self
             .prev_vouched
             .iter()

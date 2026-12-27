@@ -107,6 +107,8 @@ pub(super) enum End {
     Background(Vec<Job>),
     /// It started this service.
     Service(Key),
+    /// Its plan was written: the item under way.
+    Planned(Option<String>),
     /// A wait is over: whether anything came of it, and the jobs it told of.
     Waited {
         idle: bool,
@@ -705,6 +707,7 @@ fn returned(line: &[u8], head: &[u8]) -> Option<What> {
         "bash" | "eval" | "wait" | "task" => serde_json::from_slice::<ResultLine<'_>>(line)
             .ok()
             .map(|line| line.message.end(tool)),
+        "todo" => parse::<PlanLine>(line).and_then(PlanLine::end),
         _ if is_judged(tool) => parse::<LightLine>(line).map(|line| {
             End::Done(Box::new(Verdict {
                 outcome: if line.message.is_error {
@@ -721,6 +724,46 @@ fn returned(line: &[u8], head: &[u8]) -> Option<What> {
     // A shape not known still says the call is over.
     let end = end.unwrap_or_else(|| End::Done(Box::default()));
     Some(What::Ended { call, end })
+}
+
+#[derive(Deserialize)]
+struct PlanLine {
+    message: PlanMessage,
+}
+
+#[derive(Deserialize)]
+struct PlanMessage {
+    details: Plan,
+}
+
+#[derive(Deserialize)]
+struct Plan {
+    phases: Vec<PlanPhase>,
+}
+
+#[derive(Deserialize)]
+struct PlanPhase {
+    #[serde(default)]
+    tasks: Vec<PlanItem>,
+}
+
+#[derive(Deserialize)]
+struct PlanItem {
+    content: String,
+    status: String,
+}
+
+impl PlanLine {
+    fn end(self) -> Option<End> {
+        let items = self
+            .message
+            .details
+            .phases
+            .into_iter()
+            .flat_map(|p| p.tasks);
+        let now = items.into_iter().find(|item| item.status == "in_progress");
+        Some(End::Planned(now.map(|item| item.content)))
+    }
 }
 
 #[derive(Deserialize)]

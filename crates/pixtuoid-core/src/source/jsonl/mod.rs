@@ -21,6 +21,8 @@ mod walk;
 
 pub use liveness::LivenessProbe;
 pub use liveness::ProbeSnapshot;
+#[cfg(windows)]
+pub(crate) use walk::id_path;
 
 use follow::Follower;
 pub(crate) use health::FailureLatch;

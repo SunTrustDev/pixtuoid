@@ -60,6 +60,9 @@ pub struct AgentSignals {
     /// For a session's first agent, since when all of it is done and only the
     /// user's next word goes on with it; `None` once left for hours.
     pub done_ms: Option<u64>,
+    /// For a session's first agent, what it works on: its plan's item under way,
+    /// else its session's title. One line of at most [`TEXT_MAX`] characters.
+    pub task: Option<String>,
     /// Its last calls failing one after the other.
     pub failing: Option<Failing>,
     /// How hard it works, 0 to 100: its calls and tokens of the last minutes.

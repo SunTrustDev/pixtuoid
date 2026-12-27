@@ -65,6 +65,8 @@ pub enum BoardTone {
     Idle,
     /// Muted context/separator text, and a flap mid-roll — `tooltip_dim`.
     Dim,
+    /// A project's name, in its zone's colour.
+    Project(Rgb),
 }
 
 impl BoardTone {
@@ -79,9 +81,14 @@ impl BoardTone {
             BoardTone::Warn => theme.ui.label_warn,
             BoardTone::Idle => theme.ui.label_idle,
             BoardTone::Dim => theme.ui.tooltip_dim,
+            BoardTone::Project(hue) => hue.mix(crate::composite::WHITE, PROJECT_LIFT),
         }
     }
 }
+
+/// How far a project's name goes from its zone's colour to white, to be read on
+/// the board's dark.
+const PROJECT_LIFT: f32 = 0.35;
 
 /// One tone-tagged stretch of the board: text, or an icon. The model bakes in
 /// the inter-segment separators so no painter re-derives them.
@@ -569,9 +576,15 @@ pub fn build_board(
     }
 }
 
-/// The board of an office whose host has signals of it: a question of the user's
-/// a line. Does anybody need me? Is anything wrong? Does anything get done?
-fn brief_board(brief: &Brief, signals: &Signals, now: SystemTime) -> BoardModel {
+/// The board of an office whose host has signals of it. Its first line always
+/// says whether anybody needs the user; the two under it take turns: how the
+/// office does, then what each session is on.
+fn brief_board(
+    brief: &Brief,
+    signals: &Signals,
+    motion: crate::anim::Motion,
+    now: SystemTime,
+) -> BoardModel {
     let cells = usize::from(crate::layout::NEON_PANEL_INNER_W);
     let ms = crate::anim::epoch_ms(now);
     let brand = match brief.next(ms) {
@@ -586,7 +599,49 @@ fn brief_board(brief: &Brief, signals: &Signals, now: SystemTime) -> BoardModel 
         }
         None => BoardSegment::new("Nobody needs you", BoardTone::Running),
     };
-    let context = match crate::brief::shipped(signals, now) {
+    let pages = brief.tasks.len() as u64 + 1;
+    let page = |nth: u64| match usize::try_from(nth % pages).unwrap_or(0) {
+        0 => [brief_work(brief, cells), vec![brief_shipped(signals, now)]],
+        nth => brief_task(&brief.tasks[nth - 1], cells),
+    };
+    let nth = ms / PAGE_MS;
+    let [mood, context] = match brief_roll(brief, motion, now) {
+        Some(roll) if roll.contains(&now) => {
+            let since_ms = crate::anim::elapsed_ms(now, roll.start);
+            let (from, to) = (page(nth), page(nth + 1));
+            std::array::from_fn(|row| {
+                flap_roll(&flap_cells(&from[row]), &flap_cells(&to[row]), since_ms)
+            })
+        }
+        _ => page(nth),
+    };
+    BoardModel {
+        brand,
+        star: Vec::new(),
+        mood,
+        context,
+    }
+}
+
+/// How long a page of the briefing stays, its roll into the next included.
+const PAGE_MS: u64 = 7_000;
+
+/// When the briefing's page at `now` rolls into the next; `None` where it has
+/// one alone, or nothing moves.
+pub(crate) fn brief_roll(
+    brief: &Brief,
+    motion: crate::anim::Motion,
+    now: SystemTime,
+) -> Option<std::ops::Range<SystemTime>> {
+    motion.pace().filter(|_| !brief.tasks.is_empty())?;
+    let end = (crate::anim::epoch_ms(now) / PAGE_MS + 1) * PAGE_MS;
+    let long = flap_roll_ms(usize::from(crate::layout::NEON_PANEL_INNER_W));
+    let at = |ms| SystemTime::UNIX_EPOCH + std::time::Duration::from_millis(ms);
+    Some(at(end - long)..at(end))
+}
+
+fn brief_shipped(signals: &Signals, now: SystemTime) -> BoardSegment {
+    let says = match crate::brief::shipped(signals, now) {
         Some((count, ago_ms)) => {
             let last = if ago_ms < 60_000 {
                 "just now".to_owned()
@@ -597,12 +652,62 @@ fn brief_board(brief: &Brief, signals: &Signals, now: SystemTime) -> BoardModel 
         }
         None => "Nothing shipped today".to_owned(),
     };
-    BoardModel {
-        brand,
-        star: Vec::new(),
-        mood: brief_work(brief, cells),
-        context: vec![BoardSegment::new(context, BoardTone::Idle)],
+    BoardSegment::new(says, BoardTone::Idle)
+}
+
+/// The most cells a project's name takes before its task.
+const TASK_NAME_MAX: u16 = 14;
+
+/// `task` over two lines of `cells`, its project's name first.
+fn brief_task(task: &crate::brief::Task, cells: usize) -> [Vec<BoardSegment>; 2] {
+    let name = Nameplate::bare(&task.project);
+    let name = format!("{}: ", name.fit(TASK_NAME_MAX).trim_end());
+    let left = cells.saturating_sub(usize::from(crate::display::text::cells(&name)));
+    let (first, rest) = broken(&task.says, left);
+    let (second, over) = broken(rest, cells);
+    let second = if over.is_empty() {
+        second.to_owned()
+    } else {
+        format!("{}\u{2026}", cut(rest, cells - 1).trim_end())
+    };
+    let says = |text: String| BoardSegment::new(text, BoardTone::Idle);
+    [
+        vec![
+            BoardSegment::new(name, BoardTone::Project(task.hue)),
+            says(first.to_owned()),
+        ],
+        vec![says(second)],
+    ]
+}
+
+/// As much of `text`'s start as `cells` take.
+fn cut(text: &str, cells: usize) -> &str {
+    let mut end = 0;
+    for (at, c) in text.char_indices() {
+        let next = at + c.len_utf8();
+        if usize::from(crate::display::text::cells(&text[..next])) > cells {
+            break;
+        }
+        end = next;
     }
+    &text[..end]
+}
+
+/// `text` broken after the last word that `cells` hold, or within one that is
+/// longer than a line; and what is left of it.
+fn broken(text: &str, cells: usize) -> (&str, &str) {
+    let line = cut(text, cells);
+    if line.len() == text.len() {
+        return (text, "");
+    }
+    let ends_word = text[line.len()..].starts_with(' ');
+    let at = match line.rfind(' ') {
+        Some(space) if !ends_word => space,
+        // Nothing of a long word goes on a line another begins.
+        None if !ends_word && cells < usize::from(crate::layout::NEON_PANEL_INNER_W) => 0,
+        _ => line.len(),
+    };
+    (text[..at].trim_end(), text[at..].trim_start())
 }
 
 /// Who works and who is in trouble, by its project's name where it is one.
@@ -654,7 +759,7 @@ pub(crate) fn wall_board(
     now: SystemTime,
 ) -> BoardModel {
     if let Some(brief) = drawn.brief() {
-        return brief_board(brief, &drawn.scene().signals, now);
+        return brief_board(brief, &drawn.scene().signals, motion, now);
     }
     let place = drawn.floor_place();
     let drawn = drawn.scene();
@@ -1410,8 +1515,12 @@ mod tests {
         assert_eq!(board_of(None), "up <1m");
     }
 
-    /// The briefing of two projects: `signals` for each of its four agents.
+    /// The briefing of two projects at noon: `signals` for each of its four agents.
     fn briefed(signals: [AgentSignals; 4], wins: Vec<Win>) -> [String; 3] {
+        briefed_at(signals, wins, at_noon())
+    }
+
+    fn briefed_at(signals: [AgentSignals; 4], wins: Vec<Win>, now: SystemTime) -> [String; 3] {
         let mut scene = SceneState::uniform(4);
         for (n, signals) in signals.into_iter().enumerate() {
             let project = if n < 2 {
@@ -1434,7 +1543,7 @@ mod tests {
         }
         std::sync::Arc::make_mut(&mut scene.signals).wins = wins;
         let drawn = crate::floor::project_floor_scene(&scene, 0);
-        let board = wall_board(&drawn, None, Motion::Full, at_noon());
+        let board = wall_board(&drawn, None, Motion::Full, now);
         assert!(board.star.is_empty());
         let rows = [
             board.brand.text().to_owned(),
@@ -1514,5 +1623,35 @@ mod tests {
             )[..2],
             ["M2Core asks you 3m", "0 work  2 stuck  1 failing"]
         );
+    }
+
+    /// The first line stays while the pages under it take turns, each held, and
+    /// one task's text broken between words.
+    #[test]
+    fn a_briefing_pages_through_what_each_session_is_on() {
+        let on = |task: &str| AgentSignals {
+            task: Some(task.to_owned()),
+            ..waits(WaitKind::Agent, 1, false)
+        };
+        let page = |nth: u64| {
+            let start = crate::anim::epoch_ms(at_noon()).next_multiple_of(PAGE_MS * 3);
+            let at = start + nth * PAGE_MS;
+            let tasks = [
+                on("Improve worlds, flight, landing, shooting and everything else"),
+                waits(WaitKind::Agent, 1, false),
+                on("Merge W3.5 with shop window fix"),
+                waits(WaitKind::Agent, 1, false),
+            ];
+            let at = SystemTime::UNIX_EPOCH + std::time::Duration::from_millis(at);
+            briefed_at(tasks, Vec::new(), at)
+        };
+        let top = "Nobody needs you";
+        assert_eq!(page(0), [top, "4 working", "Nothing shipped today"]);
+        let daniel = page(1);
+        assert_eq!(daniel[0], top);
+        assert!(daniel[1].starts_with("Daniel"), "{daniel:?}");
+        assert!(daniel[2].ends_with('\u{2026}'), "{daniel:?}");
+        assert_eq!(page(2), [top, "M2Core: Merge W3.5 with shop", "window fix"]);
+        assert_eq!(page(3), page(0));
     }
 }

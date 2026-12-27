@@ -68,6 +68,9 @@ const BUG_WINDOW: u64 = 4 * HOUR;
 /// The ended calls remembered, for a turn written after its calls began.
 const ENDED_KEPT: usize = 64;
 
+/// The longest a word a title is filed under gets, its icon included.
+const FILED_MAX: usize = 16;
+
 /// The name of a session's first agent, to its helpers.
 const LEAD: &str = "Main";
 
@@ -106,6 +109,10 @@ pub(super) struct Agent {
     /// Its latest note.
     pub(super) heard_ms: u64,
     pub(super) exited: bool,
+    /// Its session's title, less the word it is filed under.
+    title: Option<String>,
+    /// Its plan's item under way.
+    doing: Option<String>,
     /// When it ended its turn, nothing having come since.
     rested_ms: Option<u64>,
     open: HashMap<Key, Open>,
@@ -162,6 +169,8 @@ impl Agent {
             project: None,
             heard_ms: 0,
             exited: false,
+            title: None,
+            doing: None,
             rested_ms: None,
             open: HashMap::new(),
             ended: VecDeque::new(),
@@ -342,6 +351,7 @@ impl Fold {
             What::Titled(label) => {
                 // A helper keeps the name it was given.
                 if agent.who.parent.is_none() {
+                    agent.title = Some(one_line(unfiled(&label)));
                     agent.who.label = label;
                 }
             }
@@ -561,6 +571,10 @@ impl Fold {
             End::Service(service) => {
                 agent.services.insert(service);
                 self.lose(id, call);
+            }
+            End::Planned(now) => {
+                agent.close(call);
+                agent.doing = now.map(|item| one_line(&item));
             }
             End::Waited { idle, jobs } => {
                 agent.close(call);
@@ -947,6 +961,7 @@ impl Fold {
                 let signals = AgentSignals {
                     wait: self.wait_of(agent, &expecting, now),
                     done_ms: self.done_since(agent, now),
+                    task: agent.task(),
                     failing: agent.failing(now),
                     strain: if agent.exited { 0 } else { agent.strain(now) },
                 };
@@ -976,6 +991,12 @@ impl Fold {
 }
 
 impl Agent {
+    fn task(&self) -> Option<String> {
+        let leads = self.who.parent.is_none() && !self.exited;
+        let task = self.doing.as_ref().or(self.title.as_ref());
+        task.filter(|task| leads && !task.is_empty()).cloned()
+    }
+
     /// Something came for it to act on.
     fn wake(&mut self) {
         self.exited = false;
@@ -1008,6 +1029,19 @@ impl Agent {
             .or_else(|| pushed.branch.clone())
             .unwrap_or_else(|| "git push".to_owned());
         (WinKind::Push, title)
+    }
+}
+
+/// `title` less the word omp files it under, `UNITY: ` say, which its name tag
+/// shows.
+fn unfiled(title: &str) -> &str {
+    let is_word = |word: &str| {
+        let word = word.rsplit(|c: char| !c.is_alphanumeric()).next();
+        word.is_some_and(|w| !w.is_empty() && !w.chars().any(char::is_lowercase))
+    };
+    match title.split_once(": ") {
+        Some((word, rest)) if word.chars().count() <= FILED_MAX && is_word(word) => rest,
+        _ => title,
     }
 }
 

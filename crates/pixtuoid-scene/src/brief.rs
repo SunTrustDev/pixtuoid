@@ -9,7 +9,9 @@ use pixtuoid_core::signals::Signals;
 use pixtuoid_core::state::ActivityState;
 
 use crate::anim::{epoch_ms, from_epoch_ms};
+use crate::display::zone_hue;
 use crate::neon_sign::OfficeMood;
+use crate::sprite::Rgb;
 use crate::turn::{Turn, turns};
 
 /// The calls failed in a row that make one lost: it won't get out by itself.
@@ -31,6 +33,16 @@ pub(crate) struct Brief {
     turns: Vec<(Turn, Option<Arc<str>>)>,
     pub(crate) working: usize,
     troubles: Vec<(Trouble, Option<Arc<str>>)>,
+    /// What each session is on, by its project.
+    pub(crate) tasks: Vec<Task>,
+}
+
+/// What one session is on.
+#[derive(Debug, Clone)]
+pub(crate) struct Task {
+    pub(crate) project: String,
+    pub(crate) hue: Rgb,
+    pub(crate) says: String,
 }
 
 impl Brief {
@@ -45,6 +57,14 @@ impl Brief {
         let present = scene.agents.values().filter(|a| a.exiting_at.is_none());
         for agent in present {
             let signals = scene.signals.agents.get(&agent.agent_id);
+            if let Some(says) = signals.and_then(|s| s.task.clone()) {
+                let project = scene.project_of(agent);
+                brief.tasks.push(Task {
+                    hue: hue_of(scene, project.as_deref()),
+                    project: name_of(project.as_ref()).to_owned(),
+                    says,
+                });
+            }
             if Turn::of(agent, signals).is_some() {
                 continue;
             }
@@ -61,6 +81,7 @@ impl Brief {
             };
             brief.troubles.push((trouble, scene.project_of(agent)));
         }
+        brief.tasks.sort_by(|a, b| a.project.cmp(&b.project));
         brief
     }
 
@@ -103,6 +124,16 @@ impl Brief {
 /// What a sign calls `project`.
 pub(crate) fn name_of(project: Option<&Arc<str>>) -> &str {
     project.map_or("Agents", |name| name)
+}
+
+/// The colour of whoever works on no project a zone holds.
+const NO_ZONE_HUE: Rgb = Rgb::from_u32(0x8a_90a4);
+
+/// The colour of `project`'s zone.
+pub(crate) fn hue_of(scene: &SceneState, project: Option<&str>) -> Rgb {
+    (scene.zones().iter())
+        .find(|zone| Some(&*zone.project) == project)
+        .map_or(NO_ZONE_HUE, |zone| zone_hue(zone.hue))
 }
 
 /// How much shipped on `now`'s day, and how long ago the last did.

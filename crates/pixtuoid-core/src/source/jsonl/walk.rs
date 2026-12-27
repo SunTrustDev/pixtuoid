@@ -29,7 +29,7 @@ pub(super) const MAX_PENDING_BYTES: u64 = 1 << 20;
 /// lives HERE at the seam, not inside each deriver, so every lane mints ONE id
 /// per file on Windows while the fixture-fed conformance goldens stay
 /// platform-invariant. Identity on Unix.
-pub(super) fn id_path(path: &Path) -> std::path::PathBuf {
+pub(crate) fn id_path(path: &Path) -> std::path::PathBuf {
     std::path::PathBuf::from(crate::id::normalize_path_key(&path.to_string_lossy()))
 }
 

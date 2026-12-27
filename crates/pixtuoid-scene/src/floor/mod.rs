@@ -791,13 +791,14 @@ pub(crate) fn step_floor(
         frame.new_coffee_carriers.iter().copied(),
         world.now,
     );
-    let roll = crate::neon_sign::next_roll(
-        crate::tally::scene_stats(world.scene.scene()),
-        world.conditions.motion,
-        world.now,
-    );
-    // A briefing holds still.
-    let roll = roll.filter(|_| world.scene.brief().is_none());
+    let (motion, now) = (world.conditions.motion, world.now);
+    let roll = match world.scene.brief() {
+        Some(brief) => crate::neon_sign::brief_roll(brief, motion, now),
+        None => {
+            let counts = crate::tally::scene_stats(world.scene.scene());
+            crate::neon_sign::next_roll(counts, motion, now)
+        }
+    };
     let rolling = roll.as_ref().is_some_and(|roll| roll.contains(&world.now));
     fctx.off_beat = rolling
         || crate::signals::moves(&frame, world.now)
