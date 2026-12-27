@@ -162,8 +162,17 @@ impl LiveOffice {
         }
         let scene = (self.replay.as_ref()).map_or_else(|| self.remote.scene(), Replay::scene);
         if self.whole {
-            let mut picture = self.building.draw(scene, self.theme, now, px).clone();
+            // The basement stands above a replay's timeline, not behind it.
+            let foot = (self.replay.as_ref())
+                .map_or(0, Replay::covers)
+                .min(px.1 / 2);
+            let shown = (px.0, px.1 - foot);
+            let mut picture = self.building.draw(scene, self.theme, now, shown).clone();
             if let Some(replay) = &self.replay {
+                let street = picture.get(0, shown.1 - 1);
+                let mut pixels = picture.as_slice().to_vec();
+                pixels.resize(usize::from(px.0) * usize::from(px.1), street);
+                picture = pixtuoid_scene::sprite::RgbBuffer::from_pixels(px.0, px.1, pixels);
                 replay.paint(&mut picture, self.theme, &self.pack, now);
             }
             self.screen.blank(px);

@@ -65,6 +65,15 @@ const NOBODY: &str = "Nobody was in the office that day.";
 const TITLE: &str = "The day in numbers";
 
 impl Replay {
+    /// The rows at a picture's foot its timeline covers, for a host that leaves
+    /// them free; 0 once its card shows, which covers the middle.
+    pub fn covers(&self) -> u16 {
+        if self.over() {
+            return 0;
+        }
+        u16::try_from(plate_h() + 2 * MARGIN).unwrap_or(0)
+    }
+
     /// Lay its timeline, or its closing card, over `buf` in `inks`.
     pub(crate) fn lay(&self, buf: &mut RgbBuffer, inks: Inks, pack: &OfficeArt, now: SystemTime) {
         let mut sheet = Sheet {
@@ -93,6 +102,11 @@ struct Sheet<'a> {
 fn cell() -> (i32, i32) {
     let cell = large_cell();
     (i32::from(cell.w), i32::from(cell.h))
+}
+
+/// How tall the timeline's plate is: its clock, and air over and under it.
+fn plate_h() -> i32 {
+    cell().1 * BIG + PAD
 }
 
 /// `text`'s width set `side` times its size.
@@ -140,9 +154,8 @@ impl Sheet<'_> {
 
     fn timeline(&mut self, replay: &Replay, now: SystemTime) {
         let (w, h) = self.size;
-        let clock_h = cell().1 * BIG;
         let clock = clock(replay);
-        let plate_h = clock_h + PAD;
+        let plate_h = plate_h();
         let top = h - MARGIN - plate_h;
         self.plate((MARGIN, top), (w - 2 * MARGIN, plate_h));
 
