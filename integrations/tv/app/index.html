@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Pixtuoid</title>
+<!-- The shell of the office on a TV: it shows the page tv.ts serves, so what is
+     on it changes without a new install, and says so while the PC is away.
+     pack.sh writes the PC's address in. -->
+<style>
+html,body{margin:0;height:100%;background:#1b1e26;overflow:hidden}
+iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:#1b1e26;opacity:0;transition:opacity .5s}
+iframe.on{opacity:1}
+#away{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:28px;color:#cfd3dc;font:44px sans-serif}
+#away img{width:256px;image-rendering:pixelated;border-radius:24px}
+#away small{font-size:32px;color:#8b91a0}
+</style>
+<div id="away"><img src="icon.png" alt=""><div id="say">Opening the office…</div><small id="more"></small></div>
+<iframe id="office" allow="autoplay"></iframe>
+<script src="$WEBAPIS/webapis/webapis.js"></script>
+<script>
+var PC = "@PC@";
+var office = document.getElementById("office"), say = document.getElementById("say"), more = document.getElementById("more");
+var state = "opening", missed = 0;
+// It is watched, not left on: the screen saver would cover it.
+try { webapis.appcommon.setScreenSaver(webapis.appcommon.AppCommonScreenSaverState.SCREEN_SAVER_OFF); } catch (e) {}
+function leave() { try { tizen.application.getCurrentApplication().exit(); } catch (e) {} }
+function turn(to) {
+  if (state === to) return;
+  state = to;
+  office.className = to === "open" ? "on" : "";
+  if (to === "open") { office.src = PC + "/?app"; office.onload = function () { office.contentWindow.focus(); }; }
+  else { office.src = "about:blank"; say.textContent = "The PC is not answering"; more.textContent = "The office opens by itself once it is on, with Orca running."; }
+}
+function look() {
+  var ask = new XMLHttpRequest();
+  ask.open("GET", PC + "/version"); ask.timeout = 2500;
+  ask.onload = function () { missed = 0; turn(ask.status === 200 ? "open" : "away"); setTimeout(look, 3000); };
+  // One lost answer is Wi-Fi; three are a PC that is off.
+  ask.onerror = ask.ontimeout = function () { if (++missed >= 3) turn("away"); setTimeout(look, 500); };
+  ask.send();
+}
+look();
+// The office has the keys while it shows; here they are only a way out, or
+// passed on if the shell still holds them.
+addEventListener("keydown", function (e) {
+  if (state === "open") office.contentWindow.postMessage({ key: e.key, keyCode: e.keyCode }, PC);
+  else if (e.keyCode === 10009) leave();
+});
+addEventListener("message", function (e) { if (e.source === office.contentWindow && e.data === "leave") leave(); });
+</script>
+</html>

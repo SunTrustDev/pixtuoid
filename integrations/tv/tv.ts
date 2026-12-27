@@ -182,12 +182,13 @@ function video(screen: string, signal: AbortSignal) {
 const page = `<!doctype html><html lang="it"><meta charset="utf-8"><title>Ufficio</title>
 <style>html,body{margin:0;height:100%;background:#000;overflow:hidden}video{width:100vw;height:100vh;object-fit:contain;display:block}
 #tip{position:fixed;left:50%;bottom:6vh;transform:translateX(-50%);padding:1.6vh 2.4vw;border-radius:1.4vh;background:#000b;color:#fff;font:600 3.4vh system-ui,sans-serif;transition:opacity .6s}</style>
-<video id="v" muted autoplay playsinline></video><div id="tip">Premi OK, poi scegli un agente</div>
+<video id="v" muted autoplay playsinline></video><div id="tip"></div>
 <script>
-const v = document.getElementById("v"), tip = document.getElementById("tip"), errors = [];
+const v = document.getElementById("v"), tip = document.getElementById("tip"), errors = [], app = location.search === "?app";
+tip.textContent = app ? "Arrows: pick an agent \\u00b7 OK: open their card" : "Press OK, then point at an agent";
 addEventListener("error", (e) => errors.push(String(e.message)));
 setTimeout(() => (tip.style.opacity = 0), 12000);
-const full = () => { tip.style.opacity = 0; if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch((e) => errors.push(String(e))); void v.play(); };
+const full = () => { tip.style.opacity = 0; if (!app && !document.fullscreenElement) document.documentElement.requestFullscreen().catch((e) => errors.push(String(e))); void v.play(); };
 const post = (path, body) => fetch(path, { method: "POST", body });
 // Where on the video, which keeps its shape in the window, a pointer is.
 const point = (e, click) => {
@@ -199,15 +200,23 @@ addEventListener("pointermove", (e) => { if (performance.now() - moved > 80) { m
 addEventListener("click", (e) => { key = "click " + e.clientX + "," + e.clientY; full(); point(e, true); });
 // The TV's own Back goes back a page: one of these is there to be gone back
 // from, and comes again while Back has something to undo here.
-history.pushState(1, "");
+if (!app) history.pushState(1, "");
 const back = async () => { const used = await (await post("/key", "Back")).text() === "true"; if (used) history.pushState(1, ""); else history.back(); };
 addEventListener("popstate", () => { key = "back"; void back(); });
-addEventListener("keydown", (e) => {
+// In the app, a Back with nothing to undo closes it.
+const undo = async () => { if (await (await post("/key", "Back")).text() !== "true" && app) parent.postMessage("leave", "*"); };
+// By code: a TV names its keys by it alone.
+const NAMES = { 13: "Enter", 37: "ArrowLeft", 38: "ArrowUp", 39: "ArrowRight", 40: "ArrowDown", 33: "PageUp", 34: "PageDown", 27: "Back", 10009: "Back" };
+const pressed = (e) => {
   key = e.key + "/" + e.keyCode;
-  if (e.key === "Enter") full();
-  if (e.keyCode === 10009 || e.key === "Escape") { e.preventDefault(); return void post("/key", "Back"); }
-  if (/^(Enter|Arrow|Page)/.test(e.key)) { e.preventDefault(); void post("/key", e.key); }
-});
+  const name = NAMES[e.keyCode];
+  if (!name) return false;
+  if (name === "Back") void undo();
+  else { full(); void post("/key", name); }
+  return true;
+};
+addEventListener("keydown", (e) => { if (pressed(e)) e.preventDefault(); });
+addEventListener("message", (e) => { if (app && e.source === parent) pressed(e.data); });
 // How far behind the live end it plays, in seconds: closer until it stalls.
 let target = 0.2, stalls = 0;
 v.addEventListener("waiting", () => { if (v.currentTime > 1) { stalls++; target = Math.min(0.8, target + 0.1); } });
@@ -266,7 +275,8 @@ const server = Bun.serve({
     }
     if (request.method !== "GET") return new Response(null, { status: 405 });
     if (pathname === "/") return new Response(page, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
-    if (pathname === "/version") return new Response(version);
+    // The app's shell asks from its own origin.
+    if (pathname === "/version") return new Response(version, { headers: { "access-control-allow-origin": "*" } });
     if (pathname === "/video") return video(screen, request.signal);
     return new Response(null, { status: 404 });
   },
