@@ -63,10 +63,33 @@ pub struct AgentSignals {
     /// For a session's first agent, what it works on: its plan's item under way,
     /// else its session's title. One line of at most [`TEXT_MAX`] characters.
     pub task: Option<String>,
+    /// What it lately did that others would get up for.
+    pub deed: Option<Deed>,
     /// Its last calls failing one after the other.
     pub failing: Option<Failing>,
     /// How hard it works, 0 to 100: its calls and tokens of the last minutes.
     pub strain: u8,
+}
+
+/// Something an agent did, of the kinds worth showing by themselves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Deed {
+    /// Which.
+    pub kind: DeedKind,
+    /// When.
+    pub at_ms: u64,
+}
+
+/// Which deed it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeedKind {
+    /// It wrote its plan, or added to it.
+    Plan,
+    /// It searched the web.
+    Research,
+    /// It shipped something, a [`Win`].
+    Ship,
 }
 
 /// A wait under way.

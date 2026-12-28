@@ -232,8 +232,12 @@ fn a_helper_walks_to_its_lead_and_not_to_another_helper() {
 /// off: it walks from where it stands, and who it speaks to stays.
 #[test]
 fn idle_people_walk_over_too_and_the_host_waits() {
-    for warm in [1, 17, 33, 49, 65] {
+    for warm in [1, 7, 13, 19, 25] {
         let mut room = Room::new(&["a"], ActivityState::Idle);
+        // Longer, and they would sit on a sofa.
+        for name in ["lead", "a"] {
+            room.slot(name).state_started_at = t0();
+        }
         room.run(warm);
         room.write("lead", "a", "Look at this.");
         let Some(there) = room.until(TALK_FRESH_MS / 1_000, stands("lead")) else {
@@ -338,8 +342,12 @@ fn an_errand_cut_short_never_jumps() {
             );
             let frame = room.run(8);
             match cut {
-                0 => assert_eq!(pose(&frame, "lead"), Pose::SeatedIdle, "{paints}"),
                 1 => assert!(frame.poses[&id("lead")].is_none(), "{paints}: it left"),
+                // To the door, home first where it was on its way.
+                0 | 2 => assert!(
+                    !matches!(pose(&frame, "lead"), Pose::AtWaypoint { .. }),
+                    "{paints}"
+                ),
                 _ => assert_eq!(pose(&frame, "lead"), Pose::SeatedTyping, "{paints}/{cut}"),
             }
         }
@@ -564,29 +572,117 @@ fn names_and_words_of_a_gathering_never_cover_a_name() {
     }
 }
 
-/// Where a walk tells of a message, one for its own sake would lie: the idle
-/// stroll only in an office whose host knows no better.
+impl Room {
+    fn tell(&mut self, name: &str, own: pixtuoid_core::signals::AgentSignals) {
+        (Arc::make_mut(&mut self.scene.signals).agents).insert(id(name), own);
+    }
+
+    /// The post `name` is at.
+    fn post(&self, name: &str) -> Option<Post> {
+        let errand = self.session.walks().get(&id(name))?.errand.as_ref()?;
+        errand.post().filter(|_| errand.is_there())
+    }
+
+    fn until_post(&mut self, name: &str, post: Option<Post>) -> bool {
+        (0..frames_in(Duration::from_secs(40))).any(|_| {
+            self.paint();
+            self.post(name) == post
+        })
+    }
+}
+
+fn waits_for(kind: WaitKind, since: SystemTime) -> pixtuoid_core::signals::AgentSignals {
+    pixtuoid_core::signals::AgentSignals {
+        wait: Some(pixtuoid_core::signals::Wait {
+            kind,
+            since_ms: epoch_ms(since),
+            idle: false,
+        }),
+        ..Default::default()
+    }
+}
+
+/// The TV's own framing, whose floor is the tightest.
+const CLOSE: (u16, u16) = (120, 68);
+
+/// Where somebody is says what they do, and only for as long as they do it.
 #[test]
-fn nobody_strolls_where_errands_are_real() {
-    let gets_up = |f: &SimFrame| {
-        (f.poses.values().flatten()).any(|pose| matches!(pose, Pose::Walking { .. }))
+fn each_wait_is_spent_at_its_own_post() {
+    for size in [TV, CLOSE] {
+        let mut room = Room::sized(size, &["a", "b"], working());
+        let since = room.now;
+        for (kind, post) in [
+            (WaitKind::Job, Post::Racks),
+            (WaitKind::Agent, Post::Kitchen),
+            (WaitKind::User, Post::Door),
+        ] {
+            room.tell("a", waits_for(kind, since));
+            assert!(room.until_post("a", Some(post)), "{size:?}: {post:?}");
+            room.run(20);
+            assert_eq!(room.post("a"), Some(post), "it stays while it waits");
+        }
+        room.tell("a", Default::default());
+        assert!(room.until(40, types("a")).is_some(), "it works again");
+    }
+}
+
+#[test]
+fn two_at_the_racks_stand_apart() {
+    let mut room = Room::sized(CLOSE, &["a", "b"], working());
+    for name in ["a", "b"] {
+        room.tell(name, waits_for(WaitKind::Job, room.now));
+    }
+    assert!(room.until_post("a", Some(Post::Racks)));
+    assert!(room.until_post("b", Some(Post::Racks)));
+    let (a, b) = (room.feet("a"), room.feet("b"));
+    assert!(a.x.abs_diff(b.x) >= CHARACTER_SPRITE_W, "{a:?} {b:?}");
+}
+
+#[test]
+fn a_plan_takes_its_writer_to_the_whiteboard_and_back() {
+    let mut room = Room::sized(CLOSE, &["a"], working());
+    let deed = pixtuoid_core::signals::Deed {
+        kind: pixtuoid_core::signals::DeedKind::Plan,
+        at_ms: epoch_ms(room.now),
     };
+    room.tell(
+        "lead",
+        pixtuoid_core::signals::AgentSignals {
+            deed: Some(deed),
+            ..Default::default()
+        },
+    );
+    assert!(room.until_post("lead", Some(Post::Board)));
+    assert!(room.until(30, types("lead")).is_some());
+    room.run(30);
+    assert_eq!(room.post("lead"), None, "one plan, one walk");
+}
+
+/// Where a place tells what its people do, a stroll for its own sake would lie:
+/// they take one only in an office whose host knows no better, and else sit
+/// down, once, for having nothing to do.
+#[test]
+fn nobody_strolls_where_places_mean_something() {
+    let gets_up =
+        |f: &SimFrame| (f.poses.values().flatten()).any(|p| matches!(p, Pose::Walking { .. }));
     let minutes = 4 * 60;
-    let names = ["a", "b", "c", "d", "e"];
+    let names = ["a", "b"];
     let mut plain = Room::new(&names, ActivityState::Idle);
     assert!(
         plain.until(minutes, gets_up).is_some(),
         "premise: they stroll"
     );
     let mut told = Room::new(&names, ActivityState::Idle);
-    Arc::make_mut(&mut told.scene.signals)
-        .wins
-        .push(pixtuoid_core::signals::Win {
-            id: 1,
-            project: String::new(),
-            kind: pixtuoid_core::signals::WinKind::Push,
-            at_ms: epoch_ms(t0()),
-            title: String::new(),
-        });
+    told.tell(
+        "a",
+        pixtuoid_core::signals::AgentSignals {
+            strain: 10,
+            ..Default::default()
+        },
+    );
+    for name in ["lead", "a", "b"] {
+        assert!(told.until_post(name, Some(Post::Sofa)) || told.post(name) == Some(Post::Sofa));
+    }
+    told.run(5);
     assert!(told.until(minutes, gets_up).is_none());
 }

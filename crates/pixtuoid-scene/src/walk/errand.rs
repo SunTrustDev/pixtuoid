@@ -27,6 +27,9 @@ use crate::physics::{LegProgress, WalkIntent, walk_arrived, walk_progress};
 use crate::pose::{PoseHistory, desk_leg_endpoint, waypoint_target};
 use crate::walkable::WalkableMask;
 
+mod post;
+use post::Post;
+
 /// How long after a message its writer gets up: a broadcast's messages land
 /// within it, so its writer calls the meeting instead of visiting the first.
 const VISIT_DELAY_MS: u64 = 2_000;
@@ -68,6 +71,7 @@ pub(crate) struct Errand {
 enum Why {
     Visit { host: AgentId },
     Meeting(Meeting),
+    Post(Post),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -145,11 +149,19 @@ impl Way<'_, '_> {
 }
 
 impl Errand {
-    /// When it leaves, there since `since`.
-    pub(crate) fn leaves_at(&self, since: SystemTime) -> SystemTime {
+    /// When it leaves, there since `since`; `None` while it can't be told.
+    pub(crate) fn leaves_at(&self, since: SystemTime) -> Option<SystemTime> {
         match self.why {
-            Why::Visit { .. } => since + Duration::from_millis(VISIT_STAY_MS),
-            Why::Meeting(meeting) => meeting.until.max(since),
+            Why::Visit { .. } => Some(since + Duration::from_millis(VISIT_STAY_MS)),
+            Why::Meeting(meeting) => Some(meeting.until.max(since)),
+            Why::Post(post) => post.leaves_at(since),
+        }
+    }
+
+    fn post(&self) -> Option<Post> {
+        match self.why {
+            Why::Post(post) => Some(post),
+            _ => None,
         }
     }
 
@@ -254,7 +266,9 @@ impl<'a> Floor<'a> {
             return false;
         };
         let rested = match &walk.errand {
-            Some(errand) => errand.visits().is_some() && errand.is_there(),
+            Some(errand) => {
+                (errand.visits().is_some() || errand.post().is_some()) && errand.is_there()
+            }
             None => (walk.errand_home_at).is_none_or(|at| elapsed_ms(self.now, at) >= REST_MS),
         };
         rested
@@ -326,7 +340,7 @@ pub(crate) fn plan(floor: Floor<'_>, walks: &mut Walks, planner: &mut Planner<'_
             }
         }
     }
-    if floor.signals().talks.is_empty() && walks.values().all(|w| w.errand.is_none()) {
+    if *floor.signals() == Signals::default() && walks.values().all(|w| w.errand.is_none()) {
         return;
     }
     // Whoever left the floor left their errand on it.
@@ -346,6 +360,7 @@ pub(crate) fn plan(floor: Floor<'_>, walks: &mut Walks, planner: &mut Planner<'_
         call_meeting(floor, group, walks, planner);
     }
     visit(floor, &recent, &groups, walks, planner);
+    post::man(floor, walks, planner);
 }
 
 /// Send home, from where it is, everybody whose errand lost its reason.
@@ -358,12 +373,18 @@ fn call_back(floor: Floor<'_>, walks: &mut Walks, planner: &mut Planner<'_>) {
         let Some((_, desk)) = floor.seated(id).filter(|_| errand.is_out()) else {
             continue;
         };
-        let urgent = floor.waits_for_the_user(slot);
+        let post = errand.post();
+        let done = post.is_some_and(|post| !post.holds(floor, slot));
+        // Whoever waits for the user does so at the door.
+        let urgent = post != Some(Post::Door) && floor.waits_for_the_user(slot);
         let host_left = errand.visits().is_some_and(|host| {
             floor.seated(host).is_none()
                 || (walks.get(&host)).is_none_or(|w| w.errand.is_some() || w.lifted.is_some())
         });
-        if !(still || urgent || host_left) {
+        // From one post it goes on to the next, not by its desk.
+        let goes_on =
+            done && errand.is_there() && Post::of(floor, slot).is_some_and(|(_, worth)| worth);
+        if goes_on || !(still || urgent || host_left || done) {
             continue;
         }
         let Some(walk) = walks.get(&id) else { continue };
@@ -661,7 +682,9 @@ fn visit(
         });
         let Some(last) = last else { continue };
         // On its way there already: it says the newest once it arrives.
-        if let Some(errand) = walks.get_mut(&id).and_then(|w| w.errand.as_mut()) {
+        if let Some(errand) = (walks.get_mut(&id).and_then(|w| w.errand.as_mut()))
+            .filter(|errand| errand.post().is_none() || !errand.is_there())
+        {
             if errand.visits() == Some(last.to) && !errand.is_there() {
                 errand.say(last);
             }

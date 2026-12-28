@@ -77,6 +77,7 @@ const RACK_PHASE_MS: u64 = 500;
 const CABINET: (u16, u16) = (8, 8);
 /// The most cabinets in the row, and the units each holds.
 const CABINETS: u16 = 3;
+const _: () = assert!(CABINETS * CABINET.0 == crate::layout::RACKS_W);
 const CABINET_UNITS: u16 = 2;
 
 /// What a rack unit shows.
@@ -156,9 +157,10 @@ fn standing(layout: &SceneLayout) -> Vec<Bounds> {
 }
 
 /// Where the row of cabinets stands: along the floor's south wall, whose
-/// baseboard the walkable mask already blocks, in the westmost free spot.
+/// baseboard the walkable mask already blocks, in the westmost free spot, or
+/// nearest the [middle](SceneLayout::south_middle) kept for it.
 /// As many cabinets as find one together.
-fn server_corner(layout: &SceneLayout) -> Option<Bounds> {
+pub(crate) fn server_corner(layout: &SceneLayout) -> Option<Bounds> {
     const _: () = assert!(CABINET.1 >= BASEBOARD_H);
     let blocked = standing(layout);
     let inner = layout.inner;
@@ -171,7 +173,10 @@ fn server_corner(layout: &SceneLayout) -> Option<Bounds> {
         };
         (inner.x + 1..inner.right().saturating_sub(cabinets * CABINET.0))
             .map(row)
-            .find(|row| blocked.iter().all(|b| !b.overlaps(*row)))
+            .filter(|row| blocked.iter().all(|b| !b.overlaps(*row)))
+            .min_by_key(|row| {
+                (layout.south_middle).map_or(row.x, |at| (row.x + row.width / 2).abs_diff(at))
+            })
     })
 }
 
@@ -215,7 +220,7 @@ const SHELF_RISE: u16 = 6;
 /// Where the trophy shelf hangs, and how many places it has: on the north
 /// wall, in the free spot nearest the wall's middle. Clear of the wall board
 /// even at the size a TV shows it.
-fn trophy_shelf(layout: &SceneLayout) -> Option<(Bounds, u16)> {
+pub(crate) fn trophy_shelf(layout: &SceneLayout) -> Option<(Bounds, u16)> {
     let mut blocked = standing(layout);
     let (board, _) = layout.board_panel_for(crate::look::WorldText::BakedLarge);
     blocked.push(board);

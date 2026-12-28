@@ -1,7 +1,7 @@
 //! Draws a made-up office with every signal in it, as a TV shows one:
 //! `cargo run -p pixtuoid-scene --example signals_preview -- <out dir> [frames] [step ms] [warm-up s] [only]`
 //! writes `<out dir>/<n>.ppm`, each `step ms` after the last. `only` keeps one
-//! family: `marks`, `talks`, `runs`, `wins`, `projects`; `meeting` keeps a lead's
+//! family: `marks`, `posts`, `talks`, `runs`, `wins`, `projects`; `meeting` keeps a lead's
 //! word to three helpers; of the marks alone, `webs` (nobody has waited yet, so
 //! step by minutes), `hands`, `fire`, `storm` or `release`; or one bug alone:
 //! `bug-<tries>`, `bug-fight` (a test runs, fails after six seconds),
@@ -27,7 +27,7 @@ use pixtuoid_scene::render_scale::PixelFit;
 use pixtuoid_scene::theme::NORMAL;
 
 /// A TV's framing: units, four pixels each.
-const UNITS: (u16, u16) = (160, 90);
+const UNITS: (u16, u16) = (120, 68);
 
 fn main() -> anyhow::Result<()> {
     let mut args = std::env::args().skip(1);
@@ -250,6 +250,20 @@ fn signals(cast: &[Actor], now: SystemTime, only: Option<&str>) -> Signals {
                     text: "Freeze main: everybody rebases on it tonight.".to_owned(),
                 })
                 .collect();
+        }
+        "posts" => {
+            let done = AgentSignals {
+                done_ms: Some(ago(600)),
+                ..AgentSignals::default()
+            };
+            kept.agents = [
+                (id(0), done),
+                (id(1), agent(Some((WaitKind::Job, 60, false)), None, 0)),
+                (id(3), agent(Some((WaitKind::Agent, 60, false)), None, 0)),
+                (id(4), agent(Some((WaitKind::Job, 60, false)), None, 0)),
+            ]
+            .into();
+            kept.runs = all.runs;
         }
         "runs" => kept.runs = all.runs,
         "wins" => kept.wins = all.wins,

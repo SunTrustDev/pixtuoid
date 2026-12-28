@@ -204,6 +204,44 @@ fn room_fits_furniture(mr: &Bounds) -> bool {
     mr.width >= MEETING_FURNITURE_MIN_W && mr.height >= MeetingRoom::trio_fit_h()
 }
 
+/// A pod's width, desk to desk.
+const POD_W: u16 = POD_SIDE * DESK_W + (POD_SIDE - 1) * INTRA_POD_GAP_X;
+
+/// A pod's height, desk to desk.
+const POD_H: u16 = POD_SIDE * DESK_H + (POD_SIDE - 1) * INTRA_POD_GAP_Y;
+
+/// The narrowest aisle two pods stand apart by: a figure still walks it past
+/// the cabinets.
+const MIN_POD_AISLE_X: u16 = 10;
+
+/// The aisle between two pods in a band `band_w` wide: [`INTER_POD_AISLE_X`],
+/// but where only a narrower one lets a second pod stand whole, which half a pod
+/// and bare floor would take the place of.
+/// Only over `one_row` of pods: between two rows the whiteboard needs the width.
+const fn pod_aisle_x(band_w: u16, one_row: bool) -> u16 {
+    let mut aisle = INTER_POD_AISLE_X;
+    while one_row && aisle >= MIN_POD_AISLE_X {
+        if aisle / 2 + 2 * POD_W + aisle + DESK_GROUND_W - DESK_W <= band_w {
+            return aisle;
+        }
+        aisle -= 2;
+    }
+    INTER_POD_AISLE_X
+}
+
+/// The left column's percent of an area `inner_w` wide: `geom`'s, but no more
+/// than a [`Standard`](FloorVariant::Standard) floor's where the difference is
+/// the second pod's.
+fn mid_x_pct(geom: FloorGeometry, inner_w: u16, one_row: bool) -> u16 {
+    let (own, standard) = (geom.mid_x_pct(), FloorVariant::Standard.mid_x_pct());
+    let seats_two = |pct| pod_aisle_x(band_w(inner_w, pct), one_row) < INTER_POD_AISLE_X;
+    if own > standard && !seats_two(own) && seats_two(standard) {
+        standard
+    } else {
+        own
+    }
+}
+
 /// The floor's zones, fixed before the free-standing furniture, plants and decor
 /// are placed in them: the side rooms west of the divider, and the cubicle band
 /// with its aisle east of it.
@@ -238,7 +276,12 @@ impl FloorPlan {
             has_dual_meeting,
         };
         let has_pantry = geom.has_pantry();
-        let left_w = pct(inner.width, geom.mid_x_pct());
+        // Whether not even a part of a second row of pods fits.
+        let second_row =
+            INTER_POD_AISLE_Y / 2 + couch_to_desk_extra(inner.bottom()) + POD_H + INTER_POD_AISLE_Y;
+        let one_row = second_row + DESK_GROUND_H > band_h(inner, viewport_h);
+        let mid_x_pct = mid_x_pct(geom, inner.width, one_row);
+        let left_w = pct(inner.width, mid_x_pct);
         let mid_x = inner.x + left_w;
 
         const COUNTER_SIDE_CLEARANCE: u16 = 2;
@@ -310,7 +353,8 @@ impl FloorPlan {
         };
 
         let right_x = mid_x + MID_DIVIDER_W;
-        let right_w = band_w(inner.width, geom.mid_x_pct());
+        let right_w = band_w(inner.width, mid_x_pct);
+        let aisle_x = pod_aisle_x(right_w, one_row);
         let lounge_west_clear = if has_meeting {
             mid_x + super::WALL_THICK_V
         } else {
@@ -333,23 +377,35 @@ impl FloorPlan {
             height: cubicle_aisle_h,
         };
 
-        let pod_w = POD_SIDE * DESK_W + (POD_SIDE - 1) * INTRA_POD_GAP_X;
-        let pod_h = POD_SIDE * DESK_H + (POD_SIDE - 1) * INTRA_POD_GAP_Y;
-        let pod_stride_x = pod_w + INTER_POD_AISLE_X;
+        let pod_w = POD_W;
+        let pod_h = POD_H;
+        let pod_stride_x = pod_w + aisle_x;
         let pod_stride_y = pod_h + INTER_POD_AISLE_Y;
         let couch_to_desk_extra = couch_to_desk_extra(inner.bottom());
-        let pod_cols = ((right_w.saturating_sub(INTER_POD_AISLE_X / 2)) / pod_stride_x).max(1);
+        let pod_cols = ((right_w.saturating_sub(aisle_x / 2)) / pod_stride_x).max(1);
         let pod_rows = ((cubicle_h.saturating_sub(couch_to_desk_extra) + INTER_POD_AISLE_Y)
             / pod_stride_y)
             .max(1);
-        let pod_grid = PodGrid {
+        let mut pod_grid = PodGrid {
             band: cubicle_band,
             cols: pod_cols,
             rows: pod_rows,
+            aisle_x,
             stride_x: pod_stride_x,
             stride_y: pod_stride_y,
             couch_to_desk_extra,
         };
+        let mut cubicle_aisle = cubicle_aisle;
+        // What a compact floor's desks leave south of them is the aisle's, where
+        // its appliances stand.
+        if pod_grid.is_compact() {
+            let (_, last) = pod_grid.pod_origin(0, 0);
+            let desks_end = last + (POD_SIDE - 1) * (DESK_H + INTRA_POD_GAP_Y) + DESK_GROUND_H;
+            let given = cubicle_band.bottom().saturating_sub(desks_end);
+            pod_grid.band.height -= given;
+            cubicle_aisle.y -= given;
+            cubicle_aisle.height += given;
+        }
 
         // A room too small for its trio still occupies its slot with `trio: None`, so
         // bounds and furniture can't mis-join.
@@ -573,6 +629,12 @@ pub(super) fn compute(
     }
 
     let mut wall_decor = place_wall_decor(&plan, door, &desk_art, &pod_decor);
+    wall_decor.extend(corridor_whiteboard(
+        &plan,
+        &wall_decor,
+        &waypoints,
+        &desk_points,
+    ));
 
     // The island pushes its 4 slots BEFORE the shelf's — the push order the goldens pin.
     let kitchen_island = plan.pantry.and_then(|pr| {
@@ -591,13 +653,21 @@ pub(super) fn compute(
 
     // Settle only now — AFTER every waypoint exists; filtering at the candidate site
     // checked a subset of the final set.
-    let singleton_rects = plant_obstacle_rects(
+    let mut singleton_rects = plant_obstacle_rects(
         lounge.and_then(|l| l.fish_tank),
         lounge.map(|l| l.floor_lamp),
         lounge.map(|l| l.side_table),
         kitchen_island,
         &plan.meeting_rooms,
     );
+    if plan.pod_grid.is_compact() {
+        singleton_rects.extend(
+            (wall_decor
+                .iter()
+                .filter(|d| d.kind == WallDecor::Whiteboard))
+            .map(|d| (d.pos, furniture_def(Furniture::Whiteboard).visual)),
+        );
+    }
     // Folded, not mapped: the corridor's two pots slide toward each other, so each must
     // also clear the ones already placed.
     let mut plants: Vec<PlantItem> = Vec::new();
@@ -728,6 +798,8 @@ pub(super) fn compute(
         inner,
         cubicle_band: plan.pod_grid.band,
         cubicle_aisle: plan.cubicle_aisle,
+        pod_aisle_x: plan.pod_grid.aisle_x,
+        south_middle: (plan.pod_grid.is_compact()).then(|| plan.pod_grid.aisle_middle()),
         home_desks,
         waypoints,
         plants,
@@ -1255,16 +1327,29 @@ pub(super) struct PodGrid {
     band: Bounds,
     cols: u16,
     rows: u16,
+    /// The aisle between two pods, [`pod_aisle_x`].
+    aisle_x: u16,
     stride_x: u16,
     stride_y: u16,
     couch_to_desk_extra: u16,
 }
 
 impl PodGrid {
+    /// Whether it is one row of pods stood close together, with no aisle between
+    /// two rows for anything to stand in.
+    fn is_compact(self) -> bool {
+        self.aisle_x < INTER_POD_AISLE_X
+    }
+
+    /// The middle of the aisle between the first two pods.
+    fn aisle_middle(self) -> u16 {
+        self.pod_origin(0, 0).0 + POD_W + self.aisle_x / 2
+    }
+
     /// NW origin (top-left of the first desk) of pod `(pod_c, pod_r)` within the
     /// cubicle band.
     fn pod_origin(self, pod_c: u16, pod_r: u16) -> (u16, u16) {
-        let x = self.band.x + INTER_POD_AISLE_X / 2 + pod_c * self.stride_x;
+        let x = self.band.x + self.aisle_x / 2 + pod_c * self.stride_x;
         let y =
             self.band.y + INTER_POD_AISLE_Y / 2 + self.couch_to_desk_extra + pod_r * self.stride_y;
         (x, y)
@@ -1583,11 +1668,11 @@ pub(super) fn compute_pod_decor(
     let PodGrid {
         cols: pod_cols,
         rows: pod_rows,
-        stride_x: pod_stride_x,
+        aisle_x,
         stride_y: pod_stride_y,
         ..
     } = grid;
-    let pod_w = pod_stride_x - INTER_POD_AISLE_X;
+    let pod_w = POD_W;
     let pod_h = pod_stride_y - INTER_POD_AISLE_Y;
     let mut pod_decor: Vec<PodDecorItem> = Vec::new();
     let mut slot_idx: usize = 0;
@@ -1609,7 +1694,7 @@ pub(super) fn compute_pod_decor(
         };
         // Slides by `across` steps over its aisle, never along it into a crossing, to the
         // nearest spot the desks' art leaves room for; art wider than the aisle drops it.
-        let reach = across.x * INTER_POD_AISLE_X / 2 + across.y * INTER_POD_AISLE_Y / 2;
+        let reach = across.x * aisle_x / 2 + across.y * INTER_POD_AISLE_Y / 2;
         let Some(Point { x, y }) = std::iter::once(0)
             .chain((1..=reach as i16).flat_map(|d| [d, -d]))
             .map(|d| Point {
@@ -1639,7 +1724,7 @@ pub(super) fn compute_pod_decor(
     for pod_r in 0..pod_rows {
         for pod_c in 0..pod_cols.saturating_sub(1) {
             let (pod_origin_x, pod_origin_y) = grid.pod_origin(pod_c, pod_r);
-            let aisle_cx = pod_origin_x + pod_w + INTER_POD_AISLE_X / 2;
+            let aisle_cx = pod_origin_x + pod_w + aisle_x / 2;
             let aisle_cy = pod_origin_y + pod_h / 2;
             push_slot(&mut pod_decor, aisle_cx, aisle_cy, Point { x: 1, y: 0 });
         }
@@ -1679,6 +1764,51 @@ fn clears_the_workstations(
                 };
                 !art.overlaps(sitter)
             })
+        })
+}
+
+/// A compact floor's whiteboard, in its south aisle by the server racks: it
+/// has no aisle between two pod rows to stand one in.
+fn corridor_whiteboard(
+    plan: &FloorPlan,
+    wall_decor: &[WallDecorItem],
+    waypoints: &[Waypoint],
+    home_desks: &[Point],
+) -> Option<WallDecorItem> {
+    let has_one = wall_decor.iter().any(|d| d.kind == WallDecor::Whiteboard);
+    if !plan.pod_grid.is_compact() || has_one {
+        return None;
+    }
+    let art = furniture_def(Furniture::Whiteboard).visual;
+    let aisle = plan.cubicle_aisle;
+    let y = corridor_centre_y(&aisle, art.h);
+    // West of the server racks, which take the middle.
+    let beside = plan
+        .pod_grid
+        .aisle_middle()
+        .saturating_sub(super::RACKS_W / 2 + art.w / 2 + 1);
+    let appliances: Vec<Bounds> = (waypoints.iter())
+        .filter(|wp| {
+            matches!(
+                wp.kind,
+                WaypointKind::VendingMachine | WaypointKind::Printer
+            )
+        })
+        .map(|wp| corridor_art(wp.kind.furniture(), wp.pos))
+        .collect();
+    (aisle.x + art.w / 2..aisle.right().saturating_sub(art.w / 2))
+        .filter(|&x| {
+            let at = Point { x, y };
+            let board = corridor_art(Furniture::Whiteboard, at);
+            // A figure's width beside it, to stand and write.
+            let beside = board.widened(CHARACTER_SPRITE_W);
+            appliances.iter().all(|a| !a.overlaps(beside))
+                && clears_the_workstations(Furniture::Whiteboard, at, home_desks, plan.inner)
+        })
+        .min_by_key(|x| x.abs_diff(beside))
+        .map(|x| WallDecorItem {
+            kind: WallDecor::Whiteboard,
+            pos: anchored_top_left(Pivot::Center, Point { x, y }, art.w, art.h),
         })
 }
 
@@ -2256,6 +2386,7 @@ mod tests {
             // The forced single pod of a narrow band (`pod_cols`/`pod_rows` floor at 1).
             cols: 1,
             rows: 1,
+            aisle_x: crate::layout::INTER_POD_AISLE_X,
             stride_x: super::POD_SIDE * super::DESK_W
                 + (super::POD_SIDE - 1) * super::INTRA_POD_GAP_X
                 + super::INTER_POD_AISLE_X,
@@ -2317,6 +2448,7 @@ mod tests {
             band,
             cols: 2,
             rows: 3,
+            aisle_x: crate::layout::INTER_POD_AISLE_X,
             stride_x: super::POD_SIDE * super::DESK_W
                 + (super::POD_SIDE - 1) * super::INTRA_POD_GAP_X
                 + super::INTER_POD_AISLE_X,
@@ -2357,6 +2489,7 @@ mod tests {
             },
             cols,
             rows: 1,
+            aisle_x: crate::layout::INTER_POD_AISLE_X,
             stride_x,
             stride_y,
             couch_to_desk_extra: 0,

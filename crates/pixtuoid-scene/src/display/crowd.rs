@@ -26,6 +26,8 @@ const STEP_Y: usize = 2;
 /// What a unit between a plate and its figure costs against a unit off its
 /// middle.
 const APART: i64 = 3;
+/// What hanging under somebody's feet costs: a name is looked for by the head.
+const UNDER: i64 = 24;
 /// The rows of a figure, from its hair down, that read as its face.
 const FACE_H: u16 = CHARACTER_SPRITE_H - 1;
 /// The rows its hair may rise over its sprite.
@@ -265,7 +267,12 @@ impl Crowd {
         };
         Self {
             taken: vec![board, door],
-            within: layout.text_area(),
+            within: Bounds {
+                x: 0,
+                y: 0,
+                width: layout.buf_w,
+                height: layout.buf_h,
+            },
         }
     }
 
@@ -292,7 +299,7 @@ impl Crowd {
                 })
                 .sum()
         };
-        // From edge to edge, so under the feet is as near as over the head.
+        // From edge to edge.
         let away = |to: Bounds| {
             let gap = |a: (u16, u16), b: (u16, u16)| {
                 (b.0.saturating_sub(a.1)).max(a.0.saturating_sub(b.1))
@@ -300,7 +307,8 @@ impl Crowd {
             let apart = gap((to.x, to.right()), (figure.x, figure.right()))
                 + gap((to.y, to.bottom()), (figure.y, figure.bottom()));
             let middle = |b: Bounds| i64::from(b.x) + i64::from(b.width) / 2;
-            i64::from(apart) * APART + (middle(to) - middle(figure)).abs()
+            let under = if to.y >= figure.bottom() { UNDER } else { 0 };
+            i64::from(apart) * APART + (middle(to) - middle(figure)).abs() + under
         };
         if place(0, 0).is_some_and(|to| covered(to) == 0) {
             return (0, plate);

@@ -268,6 +268,14 @@ impl Badge {
         self
     }
 
+    /// It for somebody who waits for the user: on the tone that says so.
+    pub(crate) fn called(mut self, theme: &Theme) -> Self {
+        self.plate = theme.ui.label_requires_action;
+        self.name.ink = crate::badge::badge_plate_colour(theme);
+        self.marker = self.name.ink;
+        self
+    }
+
     /// It as a pixel painter's run: the name on the plate, the marker its
     /// [`ring`](TextRun::ring).
     pub(crate) fn run(&self) -> TextRun {

@@ -535,6 +535,8 @@ impl SceneLayout {
             // Containers the pieces were placed in, not pieces.
             cubicle_band: _,
             cubicle_aisle: _,
+            pod_aisle_x: _,
+            south_middle: _,
             home_desks,
             waypoints,
             plants,
@@ -895,7 +897,7 @@ impl SceneLayout {
     }
 
     /// The mat outside meeting room `r`'s door, or `None` when the lounge's
-    /// side table or a plant stands over it: half hidden, it reads as a stain.
+    /// side table, a plant or a desk stands over it: half hidden, it reads as a stain.
     fn doormat(&self, r: &MeetingRoom) -> Option<Bounds> {
         let mat = r.doormat_rect()?;
         let side_table = self.lounge.as_ref().map(|l| {
@@ -908,8 +910,14 @@ impl SceneLayout {
             .plants
             .iter()
             .map(|p| Some(centred(p.pos, furniture_def(p.kind.furniture()).visual)));
+        let desks = desk_fixtures(
+            self.home_desks.iter().map(|desk| desk.at),
+            self.inner.bottom(),
+        )
+        .map(|f| Some(f.visual));
         std::iter::once(side_table)
             .chain(plants)
+            .chain(desks)
             .flatten()
             .all(|b| !b.overlaps(mat))
             .then_some(mat)

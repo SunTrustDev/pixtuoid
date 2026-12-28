@@ -492,6 +492,9 @@ fn pieces(l: &SceneLayout) -> Vec<Piece> {
                 let container = match kind {
                     // Free-standing floor furniture despite living in the
                     // wall_decor vec: the container is keyed on the KIND.
+                    WallDecor::Whiteboard if f.visual.bottom() > l.cubicle_band.bottom() => {
+                        Container::Aisle
+                    }
                     WallDecor::Whiteboard => Container::Band,
                     // Straddlers: tall sprite on the wall, shallow ground strip
                     // on the carpet apron at the wall base.
@@ -1800,7 +1803,11 @@ fn scatter_plants_keep_obstacle_clearance_and_survive_by_sliding(
                 .iter()
                 .any(|p| p.kind == kind && aisle.contains(&sort_row_at(Pivot::Center, p.pos, h)))
         };
-        if has(WaypointKind::VendingMachine) && !corridor_plant(PlantKind::Flower) {
+        // A compact floor's whiteboard may take the Flower's place.
+        if has(WaypointKind::VendingMachine)
+            && l.south_middle.is_none()
+            && !corridor_plant(PlantKind::Flower)
+        {
             v.push(format!(
                 "{w}x{h} seed {seed}: vending cost the corridor its Flower"
             ));

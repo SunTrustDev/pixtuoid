@@ -8,8 +8,8 @@ use std::sync::Arc;
 use super::commands::{Act, MAIN, Pushed, Ran, Step};
 use super::omp::{Call, End, Job, JobState, Key, Note, Outcome, Tool, Verdict, What, key};
 use super::{
-    AgentSignals, Bug, Doing, Failing, Project, Run, RunEnd, Signals, Talk, Wait, WaitKind, Win,
-    WinKind, one_line,
+    AgentSignals, Bug, Deed, DeedKind, Doing, Failing, Project, Run, RunEnd, Signals, Talk, Wait,
+    WaitKind, Win, WinKind, one_line,
 };
 use crate::id::{AgentId, fnv1a};
 use crate::state::reducer::ProjectAt;
@@ -40,6 +40,9 @@ const THINKING: u64 = 15 * MINUTE;
 const GONE: u64 = 3 * HOUR;
 /// How long an answer from outside its session is waited for.
 const OUTSIDE_ANSWER: u64 = 30 * MINUTE;
+
+/// How long what somebody did is told of.
+const DEED_SHOWN: u64 = 2 * MINUTE;
 
 /// How long a session that is done is the user's to go on with: left for
 /// longer, it was left for good.
@@ -113,6 +116,7 @@ pub(super) struct Agent {
     title: Option<String>,
     /// Its plan's item under way.
     doing: Option<String>,
+    deed: Option<Deed>,
     /// When it ended its turn, nothing having come since.
     rested_ms: Option<u64>,
     open: HashMap<Key, Open>,
@@ -171,6 +175,7 @@ impl Agent {
             exited: false,
             title: None,
             doing: None,
+            deed: None,
             rested_ms: None,
             open: HashMap::new(),
             ended: VecDeque::new(),
@@ -481,7 +486,20 @@ impl Fold {
                 Tool::Wait => {
                     agent.waits.get_or_insert(Waits { since_ms: at });
                 }
-                Tool::Tell(_) | Tool::Ask | Tool::Script(_) | Tool::Other => agent.waits = None,
+                Tool::Tell(_)
+                | Tool::Ask
+                | Tool::Script(_)
+                | Tool::Plan
+                | Tool::Research
+                | Tool::Other => agent.waits = None,
+            }
+            let kind = match &call.tool {
+                Tool::Plan => Some(DeedKind::Plan),
+                Tool::Research => Some(DeedKind::Research),
+                _ => None,
+            };
+            if let Some(kind) = kind {
+                agent.deed = Some(Deed { kind, at_ms: at });
             }
         }
         let run = held.or_else(|| {
@@ -791,6 +809,12 @@ impl Fold {
         if self.wins.iter().any(|win| win.id == entry) {
             return;
         }
+        if let Some(agent) = self.agents.get_mut(&id) {
+            agent.deed = Some(Deed {
+                kind: DeedKind::Ship,
+                at_ms: at,
+            });
+        }
         self.wins.push(Win {
             id: entry,
             project: project.to_string(),
@@ -962,6 +986,9 @@ impl Fold {
                     wait: self.wait_of(agent, &expecting, now),
                     done_ms: self.done_since(agent, now),
                     task: agent.task(),
+                    deed: agent
+                        .deed
+                        .filter(|deed| now.saturating_sub(deed.at_ms) < DEED_SHOWN),
                     failing: agent.failing(now),
                     strain: if agent.exited { 0 } else { agent.strain(now) },
                 };

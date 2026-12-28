@@ -719,6 +719,12 @@ impl FloorSession {
         )
     }
 
+    /// How everybody on the floor is on their way.
+    #[cfg(test)]
+    pub(crate) fn walks(&self) -> &HashMap<AgentId, WalkState> {
+        &self.view.floor.ctx.walks
+    }
+
     /// [`OfficeSession::moves_off_beat`] for this session's one floor.
     #[cfg(test)]
     pub(crate) fn moves_off_beat(&self) -> bool {

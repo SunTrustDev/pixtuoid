@@ -27,7 +27,7 @@ pub(crate) fn holder_of(file: &std::path::Path) -> Option<i32> {
     holders_of(file)?.first().copied()
 }
 
-/// The name of `pid`'s program, less its folder and extension, in lower case.
+/// The [name](program_name) of `pid`'s program.
 #[cfg(feature = "native")]
 pub(crate) fn program_of(pid: i32) -> Option<String> {
     use windows_sys::Win32::Foundation::FALSE;
@@ -50,8 +50,17 @@ pub(crate) fn program_of(pid: i32) -> Option<String> {
     // SAFETY: the handle opened above, closed once.
     unsafe { CloseHandle(process) };
     let path = path.get(..usize::try_from(len).ok()?).filter(|_| ok != 0)?;
-    let path = std::path::PathBuf::from(String::from_utf16_lossy(path));
-    Some(path.file_stem()?.to_str()?.to_ascii_lowercase())
+    program_name(&String::from_utf16_lossy(path))
+}
+
+/// The name of the program at `path`, less its folder and whatever follows the
+/// first dot, in lower case. An update renames the file of a program that runs,
+/// as `omp.exe.<date>.bak`, and what runs from it is that program still.
+#[cfg(feature = "native")]
+fn program_name(path: &str) -> Option<String> {
+    let file = std::path::Path::new(path).file_name()?.to_str()?;
+    let name = file.split('.').next().filter(|name| !name.is_empty())?;
+    Some(name.to_ascii_lowercase())
 }
 
 /// The pids of the processes that hold `file` open, as the Restart Manager answers
@@ -323,5 +332,25 @@ pub(crate) mod test_support {
         // SAFETY: LocalAlloc'd by the conversion, freed once here.
         unsafe { LocalFree(text.cast()) };
         sddl
+    }
+}
+
+#[cfg(all(test, feature = "native"))]
+mod tests {
+    use super::program_name;
+
+    #[test]
+    fn a_program_keeps_its_name_when_an_update_sets_its_file_aside() {
+        for path in [
+            r"C:\bin\omp.exe",
+            r"C:\bin\OMP.EXE",
+            r"C:\bin\omp.exe.2026-12-27T22-51-58-899Z.agentctl.bak",
+        ] {
+            assert_eq!(program_name(path).as_deref(), Some("omp"), "{path}");
+        }
+        assert_eq!(
+            program_name(r"C:\bin\omp-re.exe").as_deref(),
+            Some("omp-re")
+        );
     }
 }

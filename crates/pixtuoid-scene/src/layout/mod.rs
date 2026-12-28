@@ -370,6 +370,11 @@ pub struct SceneLayout {
     /// the appliance-placement region (vending/printer). Keep it distinct from
     /// `corridor`: same y/height, different x-extent.
     pub cubicle_aisle: Bounds,
+    /// The aisle between two desk pods standing side by side.
+    pub(crate) pod_aisle_x: u16,
+    /// The middle of the south aisle's standing room, kept for the server racks,
+    /// where one row of pods leaves them a strip of their own.
+    pub(crate) south_middle: Option<u16>,
     /// Per-agent home desks, indexed floor-locally (read via
     /// [`Self::home_desk`]).
     pub home_desks: Vec<HomeDesk>,
@@ -585,6 +590,9 @@ const _: () = assert!((DESK_H + INTRA_POD_GAP_Y).is_multiple_of(2));
 /// pod boundary visually distinct. Deliberately > the N-S gap: screens are
 /// landscape, so spread wider horizontally and pack tighter vertically.
 pub(crate) const INTER_POD_AISLE_X: u16 = 20;
+
+/// The columns the row of server racks takes at its widest.
+pub(crate) const RACKS_W: u16 = 24;
 /// Vertical (N-S) gap between adjacent pod ROWS. INTENTIONALLY < the E-W gap
 /// (landscape screens — see `INTER_POD_AISLE_X`). Shrinking it breaks
 /// `every_home_desk_has_a_reachable_approach_on_its_own_far_side`: the seat's

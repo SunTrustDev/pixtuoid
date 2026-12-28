@@ -97,6 +97,10 @@ pub(super) enum Tool {
     Tell(String),
     /// It runs a script; `None` while its text isn't known.
     Script(Option<Vec<Step>>),
+    /// It writes its plan, or adds to it.
+    Plan,
+    /// It searches the web.
+    Research,
     Other,
 }
 
@@ -324,6 +328,7 @@ struct Block {
 struct Arguments {
     command: Option<String>,
     path: Option<String>,
+    op: Option<String>,
 }
 
 impl<'de> Deserialize<'de> for Arguments {
@@ -337,6 +342,7 @@ impl<'de> Deserialize<'de> for Arguments {
         Ok(Self {
             command: text("command"),
             path: text("path"),
+            op: text("op"),
         })
     }
 }
@@ -345,6 +351,8 @@ fn tool(name: &str, arguments: Arguments) -> Tool {
     match name {
         "wait" => Tool::Wait,
         "ask" => Tool::Ask,
+        "todo" if matches!(arguments.op.as_deref(), Some("init" | "append")) => Tool::Plan,
+        "web_search" => Tool::Research,
         "bash" => Tool::Script(
             (arguments.command)
                 .filter(|command| !command.ends_with('…'))

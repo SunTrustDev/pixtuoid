@@ -589,11 +589,13 @@ fn errand_pose(
             ErrandPhase::Going(leg) => (leg, (target.dest, seat)),
             ErrandPhase::There { since } => {
                 let leaves_at = errand.leaves_at(since);
-                if now < leaves_at {
-                    rctx.next_change.at(leaves_at);
+                let Some(leaves_at) = leaves_at.filter(|at| now >= *at) else {
+                    if let Some(at) = leaves_at {
+                        rctx.next_change.at(at);
+                    }
                     let at = seat.unwrap_or(target.dest);
                     return Some((target.kind.at_pose(target.dest), Some(at)));
-                }
+                };
                 let departure = Departure {
                     from: (target.dest, seat),
                     intent: WalkIntent::WanderBack,

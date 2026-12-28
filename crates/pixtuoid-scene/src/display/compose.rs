@@ -764,7 +764,8 @@ fn collect_pieces(
         outside,
     );
     let mut badges = Vec::new();
-    let carried = push_characters(frame, office, text, (&mut order, &mut badges));
+    let now_ms = crate::anim::epoch_ms(moment.timing.now);
+    let carried = push_characters(frame, office, (text, now_ms), (&mut order, &mut badges));
     let said = part_badges(frame, office, text, (&mut order, &mut badges));
     let host_text = crate::display::text::HostRuns {
         bubbles: push_bubbles(frame, office, &badges, said, &mut order),
@@ -1381,7 +1382,7 @@ fn chair_span(
 fn push_characters(
     frame: &SimFrame,
     office: Office<'_>,
-    text: crate::look::WorldText,
+    (text, now_ms): (crate::look::WorldText, u64),
     (order, badges): (&mut Vec<(Span, PieceKind)>, &mut Vec<crate::display::Badge>),
 ) -> Vec<crate::layout::Point> {
     let Office {
@@ -1470,6 +1471,10 @@ fn push_characters(
         let badge = match text {
             crate::look::WorldText::BakedLarge => {
                 let mut badge = badge.enlarged(agent, theme);
+                let turn = crate::turn::Turn::of(agent, frame.signals.agents.get(&agent.agent_id));
+                if turn.is_some_and(|turn| turn.due(now_ms)) {
+                    badge = badge.called(theme);
+                }
                 badge.at = clear_of_board(&badge, layout, pen);
                 badge
             }

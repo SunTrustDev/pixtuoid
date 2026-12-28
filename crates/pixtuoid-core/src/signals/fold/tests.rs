@@ -522,3 +522,19 @@ fn a_leads_task_is_its_plans_item_else_its_title() {
     rig.note(LEAD_ID, What::Titled("Note: this".into()));
     assert_eq!(task(&mut rig, LEAD_ID).as_deref(), Some("Note: this"));
 }
+
+#[test]
+fn a_plan_a_search_and_a_push_are_deeds_for_a_while() {
+    let mut rig = Rig::new(&[]);
+    let deed = |rig: &mut Rig, ms| {
+        let lead = rig.after(ms).agents.remove(&id(LEAD_ID));
+        lead.and_then(|agent| agent.deed).map(|deed| deed.kind)
+    };
+    rig.turn(LEAD_ID, vec![("p", Tool::Plan)]);
+    assert_eq!(deed(&mut rig, 0), Some(DeedKind::Plan));
+    rig.turn(LEAD_ID, vec![("r", Tool::Research)]);
+    assert_eq!(deed(&mut rig, 0), Some(DeedKind::Research));
+    assert_eq!(deed(&mut rig, DEED_SHOWN), None);
+    rig.passes(LEAD_ID, "git push origin main");
+    assert_eq!(deed(&mut rig, 0), Some(DeedKind::Ship));
+}

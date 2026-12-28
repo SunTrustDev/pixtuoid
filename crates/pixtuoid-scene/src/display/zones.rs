@@ -14,7 +14,9 @@ const _: () = assert!(POD_DESKS == (POD_SIDE * POD_SIDE) as usize);
 
 /// How far a zone reaches past its desks: under half an aisle, so a strip of
 /// carpet parts two zones.
-const REACH: (u16, u16) = (INTER_POD_AISLE_X / 2 - 2, INTER_POD_AISLE_Y / 2 - 1);
+const fn reach(layout: &SceneLayout) -> (u16, u16) {
+    (layout.pod_aisle_x / 2 - 2, INTER_POD_AISLE_Y / 2 - 1)
+}
 
 /// How far a name's ink goes from its zone's colour to the plate's text.
 const NAME_LIFT: f32 = 0.35;
@@ -94,14 +96,14 @@ fn desks_box<'a>(
     if x1 == 0 {
         return None;
     }
-    let inner = layout.inner;
-    let x = x0.saturating_sub(REACH.0).max(inner.x);
-    let y = y0.saturating_sub(REACH.1).max(layout.wall_band_h());
+    let (inner, reach) = (layout.inner, reach(layout));
+    let x = x0.saturating_sub(reach.0).max(inner.x);
+    let y = y0.saturating_sub(reach.1).max(layout.wall_band_h());
     Some(Bounds {
         x,
         y,
-        width: (x1 + REACH.0).min(inner.right()).saturating_sub(x),
-        height: (y1 + REACH.1).min(inner.bottom()).saturating_sub(y),
+        width: (x1 + reach.0).min(inner.right()).saturating_sub(x),
+        height: (y1 + reach.1).min(inner.bottom()).saturating_sub(y),
     })
 }
 
@@ -271,6 +273,23 @@ pub(crate) fn large_names(
                 zoom: crate::badge::LARGE_ZOOM,
                 role: TextRole::Zone,
             })
+        })
+        .collect()
+}
+
+/// Where [`large_names`] stand.
+pub(crate) fn large_name_boxes(
+    zones: &[Zone],
+    agents: &[AgentSlot],
+    layout: &SceneLayout,
+) -> Vec<Bounds> {
+    let zoom = crate::badge::LARGE_ZOOM;
+    (large_names(zones, agents, layout, &crate::theme::NORMAL).iter())
+        .map(|run| Bounds {
+            x: run.at.x,
+            y: run.at.y,
+            width: super::text::cells(&run.text()) * zoom,
+            height: crate::layout::CELL_ROWS * zoom,
         })
         .collect()
 }
