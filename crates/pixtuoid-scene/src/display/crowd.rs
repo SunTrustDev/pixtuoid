@@ -1,8 +1,10 @@
 //! Room for the names and words of people who stand together: a visitor by a
 //! desk, or a meeting round its table, stands closer than two badges are wide.
 //! Each of theirs moves to the nearest place that covers no name, face or sign,
-//! a speaker's words and name as one, with a tail toward whoever speaks.
+//! a speaker's words and name as one, with a tail toward whoever speaks. At
+//! desks close enough for two large badges to meet, they stand side by side.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use super::compose::{Office, run_box, run_rect};
@@ -59,10 +61,13 @@ pub(super) fn part(
     badges: &mut [Badge],
 ) -> Said {
     let mut said = Said::default();
+    let pen = Pen::for_pack(office.scale, office.pack);
+    if text == WorldText::BakedLarge {
+        line_up(frame, Crowd::of(office, text), pen, badges);
+    }
     if frame.gathered.is_empty() {
         return said;
     }
-    let pen = Pen::for_pack(office.scale, office.pack);
     let mut crowd = Crowd::of(office, text);
     if text == WorldText::BakedLarge {
         let names =
@@ -148,6 +153,148 @@ pub(super) fn part(
         }
     }
     said
+}
+
+/// The box of `c`'s face, without its breath, or a name would hop with it.
+fn face(c: &crate::sim::CharacterPlacement) -> Bounds {
+    Bounds {
+        x: c.top_left.x,
+        y: (c.top_left.y + breath(c)).saturating_sub(HAIR_H),
+        width: CHARACTER_SPRITE_W,
+        height: FACE_H,
+    }
+}
+
+fn breath(c: &crate::sim::CharacterPlacement) -> u16 {
+    c.label_anchor.y.saturating_sub(c.top_left.y)
+}
+
+/// Set the `badges` of each row of desks side by side where they would cover one
+/// another, each still over its own head; one there is no room for hangs
+/// wherever it covers nothing.
+fn line_up(frame: &SimFrame, mut crowd: Crowd, pen: Pen, badges: &mut [Badge]) {
+    let mut rows: BTreeMap<u16, Vec<(Bounds, Bounds, &mut Badge)>> = BTreeMap::new();
+    for (c, badge) in frame.characters.iter().zip(badges) {
+        let pose = frame.poses.get(&badge.agent).copied().flatten();
+        if matches!(pose, Some(Pose::Walking { .. } | Pose::Held { .. })) {
+            continue;
+        }
+        let Some(desk) = c
+            .seat_desk
+            .filter(|_| !frame.gathered.contains(&badge.agent))
+        else {
+            crowd.taken.push(face(c));
+            continue;
+        };
+        let mut still = badge.clone();
+        still.at.y += breath(c);
+        let plate = run_box(&still.run(), pen);
+        rows.entry(desk.at.y)
+            .or_default()
+            .push((plate, face(c), badge));
+    }
+    let mut left = Vec::new();
+    for mut row in rows.into_values() {
+        row.sort_by_key(|(plate, ..)| plate.x + plate.width / 2);
+        while !row.is_empty() {
+            let plates: Vec<Bounds> = row.iter().map(|(plate, ..)| *plate).collect();
+            let without = |i: usize| {
+                let mut rest = plates.clone();
+                rest.remove(i);
+                strain(&rest, crowd.within)
+            };
+            if strain(&plates, crowd.within) == 0 {
+                break;
+            }
+            let least = (0..plates.len()).min_by_key(|&i| without(i));
+            left.extend(least.map(|i| row.remove(i)));
+        }
+        let plates: Vec<Bounds> = row.iter().map(|(plate, ..)| *plate).collect();
+        for ((plate, figure, badge), x) in row.into_iter().zip(beside(&plates, crowd.within)) {
+            let to = Bounds { x, ..plate };
+            if crowd.covered(to) > 0 {
+                left.push((plate, figure, badge));
+                continue;
+            }
+            crowd.taken.extend([to, figure]);
+            shift(badge, plate, to);
+        }
+    }
+    crowd
+        .taken
+        .extend(left.iter().map(|(_, figure, _)| *figure));
+    for (plate, figure, badge) in left {
+        let (_, to) = crowd.nearest(plate, figure);
+        crowd.taken.push(to);
+        shift(badge, plate, to);
+    }
+}
+
+/// Move `badge` as its plate moves `from` one place `to` another.
+fn shift(badge: &mut Badge, from: Bounds, to: Bounds) {
+    badge.at.x = (badge.at.x + to.x).saturating_sub(from.x);
+    badge.at.y = (badge.at.y + to.y).saturating_sub(from.y);
+}
+
+/// The columns `plates`, from west to east, take side by side: each where it
+/// hangs, or where they would meet, off it by as much as its neighbours.
+fn beside(plates: &[Bounds], within: Bounds) -> Vec<u16> {
+    /// Plates that touch: how many, their widths, and the sum of where each
+    /// would have the first start.
+    struct Run {
+        plates: usize,
+        width: i32,
+        wishes: i32,
+    }
+    let (west, east) = (i32::from(within.x), i32::from(within.right()));
+    let start = |run: &Run| {
+        let mean = run.wishes / i32::try_from(run.plates).unwrap_or(1);
+        mean.min(east - run.width).max(west)
+    };
+    let mut runs: Vec<Run> = Vec::new();
+    for plate in plates {
+        let mut run = Run {
+            plates: 1,
+            width: i32::from(plate.width),
+            wishes: i32::from(plate.x),
+        };
+        while let Some(last) = runs.pop_if(|last| start(last) + last.width > start(&run)) {
+            let shifted = last.width * i32::try_from(run.plates).unwrap_or(1);
+            run = Run {
+                plates: last.plates + run.plates,
+                width: last.width + run.width,
+                wishes: last.wishes + run.wishes - shifted,
+            };
+        }
+        runs.push(run);
+    }
+    let mut widths = plates.iter().map(|plate| plate.width);
+    (runs.iter())
+        .flat_map(|run| {
+            let mut x = u16::try_from(start(run)).unwrap_or(0);
+            let own: Vec<u16> = widths.by_ref().take(run.plates).collect();
+            own.into_iter().map(move |width| {
+                let at = x;
+                x += width;
+                at
+            })
+        })
+        .collect()
+}
+
+/// How far, in units, `plates` set [`beside`] each other are from all hanging
+/// over their own heads inside `within`.
+fn strain(plates: &[Bounds], within: Bounds) -> u32 {
+    let widths: u32 = plates.iter().map(|plate| u32::from(plate.width)).sum();
+    let over = widths.saturating_sub(u32::from(within.width));
+    let off = (plates.iter().zip(beside(plates, within)))
+        .map(|(plate, x)| {
+            let half_head = CHARACTER_SPRITE_W / 2;
+            let slack = (plate.width / 2).saturating_sub(half_head);
+            u32::from(x.abs_diff(plate.x).saturating_sub(slack))
+        })
+        .max();
+    over * u32::from(within.width) + off.unwrap_or(0)
 }
 
 /// `badge`'s plate, where it is a large one: a tail is drawn on its grid.
@@ -276,6 +423,17 @@ impl Crowd {
         }
     }
 
+    /// How many units of what is taken `to` covers.
+    fn covered(&self, to: Bounds) -> i64 {
+        (self.taken.iter())
+            .map(|&t| {
+                let w = to.right().min(t.right()).saturating_sub(to.x.max(t.x));
+                let h = to.bottom().min(t.bottom()).saturating_sub(to.y.max(t.y));
+                i64::from(w) * i64::from(h)
+            })
+            .sum()
+    }
+
     /// The place for `plate` that covers least and, of those, is nearest its
     /// `figure`, with the units it covers; where it hangs if that is clear.
     fn nearest(&self, plate: Bounds, figure: Bounds) -> (i64, Bounds) {
@@ -290,15 +448,7 @@ impl Crowd {
                 && to.bottom() <= within.bottom())
             .then_some(to)
         };
-        let covered = |to: Bounds| -> i64 {
-            (self.taken.iter())
-                .map(|&t| {
-                    let w = to.right().min(t.right()).saturating_sub(to.x.max(t.x));
-                    let h = to.bottom().min(t.bottom()).saturating_sub(to.y.max(t.y));
-                    i64::from(w) * i64::from(h)
-                })
-                .sum()
-        };
+        let covered = |to: Bounds| self.covered(to);
         // From edge to edge.
         let away = |to: Bounds| {
             let gap = |a: (u16, u16), b: (u16, u16)| {

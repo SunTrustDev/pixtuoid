@@ -572,6 +572,42 @@ fn names_and_words_of_a_gathering_never_cover_a_name() {
     }
 }
 
+/// Twelve at close desks, each name as long as a tag gets: all are read whole.
+#[test]
+fn a_full_close_floor_covers_no_name() {
+    use crate::display::compose::{run_box, tests::list_in};
+    use crate::display::{TextRole, pen::Pen};
+    use crate::look::WorldText;
+
+    let pack = crate::pack::test_office();
+    let theme = crate::theme::theme_by_name("normal").expect("normal theme");
+    let names = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"];
+    let mut room = Room::sized(CLOSE, &names, working());
+    for (slot, letter) in room.scene.agents.values_mut().zip('A'..) {
+        slot.label = format!("{letter}onumentsModern").into();
+    }
+    let frame = room.run(2);
+    let scale = crate::render_scale::RenderScale::from(pack.max_density_variant());
+    let office = crate::display::Office {
+        layout: room.layout(),
+        pack: &pack,
+        theme,
+        scale,
+    };
+    let list = list_in(&frame, office, 12, WorldText::BakedLarge);
+    let tags: Vec<_> = (list.texts())
+        .filter(|run| matches!(run.role, TextRole::Badge(_)))
+        .map(|run| run_box(run, Pen::for_pack(scale, &pack)))
+        .collect();
+    assert_eq!(tags.len(), 12);
+    for (i, tag) in tags.iter().enumerate() {
+        assert!(
+            tags[i + 1..].iter().all(|other| !tag.overlaps(*other)),
+            "{tag:?} is covered: {tags:?}"
+        );
+    }
+}
+
 impl Room {
     fn tell(&mut self, name: &str, own: pixtuoid_core::signals::AgentSignals) {
         (Arc::make_mut(&mut self.scene.signals).agents).insert(id(name), own);

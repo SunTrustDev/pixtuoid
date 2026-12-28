@@ -104,9 +104,11 @@ impl Floor {
 
     /// A test one of the bug's agents started `ago` ms before now.
     fn test(&self, ago: u64, ended: Option<(u64, bool)>) -> Run {
+        let frame = &self.stepped.frame;
+        let own = (frame.agents.iter()).find(|a| sits_in(a, &frame.zones[0]));
         Run {
             id: 1,
-            agent: self.stepped.frame.agents[0].agent_id,
+            agent: own.expect("a crew").agent_id,
             kind: RunKind::Test,
             started_ms: self.ms() - ago,
             ended: ended.map(|(ago, passed)| RunEnd {

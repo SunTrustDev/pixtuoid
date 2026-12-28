@@ -372,8 +372,8 @@ pub struct SceneLayout {
     pub cubicle_aisle: Bounds,
     /// The aisle between two desk pods standing side by side.
     pub(crate) pod_aisle_x: u16,
-    /// The middle of the south aisle's standing room, kept for the server racks,
-    /// where one row of pods leaves them a strip of their own.
+    /// Where the server racks stand on a close floor: the middle of what its
+    /// kitchen leaves of the strip south of the pods.
     pub(crate) south_middle: Option<u16>,
     /// Per-agent home desks, indexed floor-locally (read via
     /// [`Self::home_desk`]).

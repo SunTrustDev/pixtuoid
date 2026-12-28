@@ -162,13 +162,41 @@ impl Post {
         };
         let taken = taken_seats(walks);
         let seat = || {
-            self.seats().iter().find_map(|&kind| {
-                (layout.waypoints.iter().enumerate())
-                    .filter(|(i, wp)| wp.kind == kind && !taken.contains(i))
-                    .find_map(|(i, _)| waypoint_target(layout, i, desk))
-            })
+            let names = names(floor);
+            let seats = self.seats();
+            // The first kind they would take, but where a name hides them.
+            (layout.waypoints.iter().enumerate())
+                .filter(|(i, _)| !taken.contains(i))
+                .filter_map(|(i, wp)| {
+                    let rank = seats.iter().position(|kind| *kind == wp.kind)?;
+                    let target = waypoint_target(layout, i, desk)?;
+                    Some(((hides(&names, target.dest), rank), target))
+                })
+                .min_by_key(|(rank, _)| *rank)
+                .map(|(_, target)| target)
         };
         beside().or_else(seat)
+    }
+}
+
+/// Where the names of the projects stand.
+fn names(floor: Floor<'_>) -> Vec<Bounds> {
+    let agents: Vec<AgentSlot> = floor.scene.agents.values().cloned().collect();
+    crate::display::zones::large_name_boxes(floor.scene.zones(), &agents, floor.layout)
+}
+
+/// Whether one of `names` would hide whoever stands at `p`.
+fn hides(names: &[Bounds], p: Point) -> bool {
+    names.iter().any(|name| name.overlaps(figure(p)))
+}
+
+/// The box of a figure standing at `p`.
+fn figure(p: Point) -> Bounds {
+    Bounds {
+        x: p.x.saturating_sub(CHARACTER_SPRITE_W / 2),
+        y: p.y.saturating_sub(WALKING_Y_OFF),
+        width: CHARACTER_SPRITE_W,
+        height: CHARACTER_SPRITE_H,
     }
 }
 
@@ -182,10 +210,10 @@ fn stand_by(
     (id, walks): &(AgentId, &Walks),
 ) -> Option<Point> {
     let layout = floor.layout;
-    let agents: Vec<AgentSlot> = floor.scene.agents.values().cloned().collect();
-    let names = crate::display::zones::large_name_boxes(floor.scene.zones(), &agents, layout);
+    let names = names(floor);
     let seat_of = |desk: &HomeDesk| desk_walk_anchor_facing(desk.at, desk.facing, layout.inner);
-    let kept: Vec<Point> = (layout.home_desks.iter().map(seat_of))
+    let sitters = (floor.scene.agents.keys()).filter_map(|&id| floor.seated(id));
+    let kept: Vec<Point> = (sitters.map(|(_, desk)| seat_of(&desk)))
         .chain(
             (walks.iter())
                 .filter(|(other, _)| other != &id)
@@ -197,12 +225,6 @@ fn stand_by(
         (kept.iter()).all(|k| {
             k.x.abs_diff(p.x) > CHARACTER_SPRITE_W || k.y.abs_diff(p.y) >= CHARACTER_SPRITE_H
         })
-    };
-    let figure = |p: Point| Bounds {
-        x: p.x.saturating_sub(CHARACTER_SPRITE_W / 2),
-        y: p.y.saturating_sub(WALKING_Y_OFF),
-        width: CHARACTER_SPRITE_W,
-        height: CHARACTER_SPRITE_H,
     };
     let gap = |a: (u16, u16), b: (u16, u16)| b.0.saturating_sub(a.1).max(a.0.saturating_sub(b.1));
     let reach = BESIDE + CHARACTER_SPRITE_H;
@@ -221,7 +243,7 @@ fn stand_by(
             let off = gap((f.x, f.right()), (thing.x, thing.right()))
                 + gap((f.y, f.bottom()), (thing.y, thing.bottom()));
             // A project's name would hide a face.
-            let hidden = names.iter().any(|name| name.overlaps(f));
+            let hidden = hides(&names, p);
             (off + if hidden { BESIDE } else { 0 }, apart2(p, desk.at))
         })
 }

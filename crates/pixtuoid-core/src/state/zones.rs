@@ -14,8 +14,11 @@ use crate::id::AgentId;
 /// by pod.
 pub const POD_DESKS: usize = 4;
 
-/// The pods a project is given when its first agent arrives.
+/// The pods a project is given when its first agent arrives, on floors of
+/// [`ROOMY_FLOOR`] pods; one on smaller floors, where a reserve would leave each
+/// project alone on a floor.
 const ZONE_PODS: usize = 2;
+const ROOMY_FLOOR: usize = 4;
 
 /// How many zone colours there are before one repeats.
 pub const ZONE_HUES: usize = 8;
@@ -76,6 +79,16 @@ struct Seating<'a> {
 impl Seating<'_> {
     fn pods(&self, floor: usize) -> impl Iterator<Item = FloorPod> + use<> {
         (0..self.capacities[floor].div_ceil(POD_DESKS)).map(move |index| FloorPod { floor, index })
+    }
+
+    /// The fewest pods a project holds.
+    fn reserve(&self) -> usize {
+        let widest = self
+            .capacities
+            .iter()
+            .max()
+            .map_or(0, |desks| desks.div_ceil(POD_DESKS));
+        if widest >= ROOMY_FLOOR { ZONE_PODS } else { 1 }
     }
 
     fn size(&self, project: &str) -> usize {
@@ -178,7 +191,7 @@ impl Seating<'_> {
             let size = self.size(&zone.project);
             let fits = size.div_ceil(POD_DESKS);
             let elsewhere = |floor| floor != home.floor;
-            let run = (self.free_run(fits.max(ZONE_PODS), elsewhere))
+            let run = (self.free_run(fits.max(self.reserve()), elsewhere))
                 .into_iter()
                 .chain(self.free_run(fits, elsewhere))
                 .find(|run| {
@@ -189,14 +202,14 @@ impl Seating<'_> {
         })
     }
 
-    /// Room for one more of `project`; the project that moved to make it, if one
-    /// had to.
+    /// Room for one more of `project`; the project that moved for it, a smaller
+    /// one or itself, if one had to.
     fn grow(&mut self, project: &Arc<str>) -> Option<Arc<str>> {
         let Some(home) = self
             .zone(project)
             .and_then(|zone| zone.pods.first().copied())
         else {
-            let want = self.size(project).div_ceil(POD_DESKS).max(ZONE_PODS);
+            let want = self.size(project).div_ceil(POD_DESKS).max(self.reserve());
             let start = FloorPod { floor: 0, index: 0 };
             let pods = (self.free_run(want, |_| true))
                 .or_else(|| self.free_run(1, |_| true))
@@ -223,6 +236,21 @@ impl Seating<'_> {
             self.give(&smaller, &to);
             self.give(project, next.as_slice());
             return Some(smaller);
+        }
+        // Rather than split over two floors, all of it moves to one with room.
+        let size = self.size(project);
+        let whole = self
+            .free_run(size.div_ceil(POD_DESKS), |_| true)
+            .filter(|run| {
+                let desks = run.iter().flat_map(|pod| pod.desks(&self.capacities));
+                desks.count() >= size
+            });
+        if let Some(run) = whole {
+            if let Some(zone) = self.zones.iter_mut().find(|zone| zone.project == *project) {
+                zone.pods.clear();
+            }
+            self.give(project, &run);
+            return Some(Arc::clone(project));
         }
         let pod = (self
             .free_run(1, |_| true)
@@ -351,10 +379,11 @@ impl SceneState {
             sizes,
         };
         // A zone that grew gives back what it no longer fills.
+        let reserve = seating.reserve();
         for at in 0..seating.zones.len() {
             while let Some(&pod) = seating.zones[at]
                 .pods
-                .get(ZONE_PODS..)
+                .get(reserve..)
                 .and_then(|extra| extra.iter().rfind(|&&pod| seating.vacant(pod)))
             {
                 seating.zones[at].pods.retain(|&held| held != pod);
@@ -482,15 +511,44 @@ mod tests {
         for n in 0..21 {
             arrive(&mut s, n, ["a", "b", "c"][n as usize % 3], None);
         }
-        assert_eq!(floors(&s, "a"), [0].into());
-        assert_eq!(floors(&s, "b"), [1].into());
-        assert_eq!(floors(&s, "c"), [2].into());
+        let all: Vec<_> = (["a", "b", "c"].iter()).map(|p| floors(&s, p)).collect();
+        assert!(all.iter().all(|on| on.len() == 1), "{all:?}");
+        assert_eq!(all.iter().flatten().collect::<BTreeSet<_>>().len(), 3);
+        no_desk_twice(&s);
+    }
+
+    /// One session each takes a pod, not a floor.
+    #[test]
+    fn small_projects_share_a_small_floor() {
+        let mut s = office(12);
+        for n in 0..6 {
+            arrive(&mut s, n, ["a", "b", "c", "d", "e", "f"][n as usize], None);
+        }
+        let on = |floor| {
+            (s.agents.values())
+                .filter(|a| a.desk.unwrap().floor == floor)
+                .count()
+        };
+        assert_eq!((on(0), on(1), on(2)), (3, 3, 0));
+    }
+
+    /// The equal of its neighbours has no smaller one to send away.
+    #[test]
+    fn a_project_without_room_to_grow_moves_whole() {
+        let mut s = office(12);
+        for n in 0..9 {
+            arrive(&mut s, n, if n < 4 { "a" } else { "b" }, None);
+        }
+        assert_eq!(floors(&s, "a"), floors(&s, "b"));
+        arrive(&mut s, 9, "a", None);
+        assert_eq!(floors(&s, "a"), [1].into());
+        assert_eq!(floors(&s, "b"), [0].into());
         no_desk_twice(&s);
     }
 
     #[test]
     fn a_growing_project_fills_its_zone_without_moving_anyone() {
-        let mut s = office(12);
+        let mut s = office(16);
         let first = arrive(&mut s, 0, "a", None);
         arrive(&mut s, 1, "b", None);
         let desk = s.agents[&first].desk;
@@ -499,7 +557,7 @@ mod tests {
         }
         assert_eq!(s.agents[&first].desk, desk);
         assert_eq!(floors(&s, "a"), [0].into());
-        assert_eq!(floors(&s, "b"), [1].into());
+        assert_eq!(floors(&s, "b"), [0].into());
     }
 
     /// Two projects share a full floor; the bigger one outgrows its half.

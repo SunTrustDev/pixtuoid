@@ -1029,13 +1029,23 @@ fn a_real_offices_display_list_satisfies_every_ordering_constraint() {
 
 /// `frame`'s list at local `hour`, under a clear sky.
 pub(crate) fn list_at<'a>(frame: &SimFrame, office: Office<'a>, hour: u32) -> DisplayList<'a> {
+    list_in(frame, office, hour, crate::look::WorldText::Baked)
+}
+
+/// [`list_at`] with its text in `text`.
+pub(crate) fn list_in<'a>(
+    frame: &SimFrame,
+    office: Office<'a>,
+    hour: u32,
+    text: crate::look::WorldText,
+) -> DisplayList<'a> {
     let now = crate::localclock::at_hour(hour);
     let sky = crate::sky::Sky::at_with(now, crate::sky::Weather::Clear);
     compose_at(
         frame,
         office,
         &Moment::resolve(sky, office.theme, 0.0, Motion::Full.timing(now)),
-        (quiet_board(), crate::look::WorldText::Baked),
+        (quiet_board(), text),
         (
             &mut crate::display::compose::LightCache::default(),
             &mut crate::outside::OutsideCache::default(),

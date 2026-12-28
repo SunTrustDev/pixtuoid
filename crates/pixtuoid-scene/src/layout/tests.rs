@@ -792,11 +792,34 @@ fn every_home_desk_has_a_reachable_approach_on_its_own_far_side() {
     }
 }
 
+/// The TV's floor, whichever it is: three pods across, and all it takes to show
+/// what people do.
+#[test]
+fn a_close_floor_seats_twelve_and_keeps_every_prop() {
+    for seed in 0..10u64 {
+        let l = SceneLayout::compute(Viewport::full(120, 68), None, seed).expect("fits");
+        assert_eq!(l.home_desks.len(), 12, "seed {seed}");
+        for kind in [
+            WaypointKind::Couch,
+            WaypointKind::Pantry,
+            WaypointKind::VendingMachine,
+            WaypointKind::Printer,
+        ] {
+            assert!(
+                l.waypoints.iter().any(|w| w.kind == kind),
+                "seed {seed}: {kind:?}"
+            );
+        }
+        let board = |d: &WallDecorItem| d.kind == WallDecor::Whiteboard;
+        assert!(l.wall_decor.iter().any(board), "seed {seed}");
+    }
+}
+
 #[test]
 fn sofas_seat_three_people() {
-    // 120 wide so the meeting room clears MEETING_FURNITURE_MIN_W: a 96-wide room
+    // 144 wide so the meeting room clears MEETING_FURNITURE_MIN_W: a 96-wide room
     // is too narrow to route to the sofa seats and is intentionally left bare.
-    let l = SceneLayout::compute(Viewport::full(120, 80), Some(4), 0).expect("fits");
+    let l = SceneLayout::compute(Viewport::full(144, 80), Some(4), 0).expect("fits");
 
     let couch: Vec<_> = l
         .waypoints

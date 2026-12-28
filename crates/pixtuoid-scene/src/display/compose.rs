@@ -393,7 +393,7 @@ fn push_bubbles(
     bubbles
 }
 
-/// [Part](crowd::part) the names of the gathered, in `badges` and in the pieces
+/// [Part](crowd::part) the names that would meet, in `badges` and in the pieces
 /// `order` queues for them.
 fn part_badges(
     frame: &SimFrame,
@@ -402,9 +402,6 @@ fn part_badges(
     (order, badges): (&mut [(Span, PieceKind)], &mut [crate::display::Badge]),
 ) -> Said {
     let said = crowd::part(frame, office, text, badges);
-    if frame.gathered.is_empty() {
-        return said;
-    }
     let pen = Pen::for_pack(office.scale, office.pack);
     for (span, kind) in order {
         if let PieceKind::Text { run } = kind
